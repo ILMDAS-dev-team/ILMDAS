@@ -2,10 +2,10 @@
 
 from django.urls import path
 
-from .views import CsrfCookieView, LoginView, LogoutView, SessionView
+from .views import LoginView, LogoutView, SessionView, UserStatusChangeView
 
 urlpatterns = [
-    path("csrf/", CsrfCookieView.as_view(), name="auth-csrf"),
+    path("status/<int:user_id>/", UserStatusChangeView.as_view(), name="user-status-change"),
     path("login/", LoginView.as_view(), name="auth-login"),
     path("logout/", LogoutView.as_view(), name="auth-logout"),
     path("me/", SessionView.as_view(), name="auth-me"),

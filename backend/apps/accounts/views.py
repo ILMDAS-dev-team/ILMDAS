@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.db import models
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
@@ -232,10 +233,44 @@ class LogoutView(APIView):
         return Response({"status": "logged_out", "authenticated": False})
 
 
-class SessionView(APIView):
-    permission_classes = [IsAuthenticated]
+class UserStatusChangeView(APIView):
+    """Change a user's account status (activate, suspend, deactivate)."""
 
-    def get(self, request):
-        data = UserProfileSerializer(request.user).data
-        data["authenticated"] = True
-        return Response(data)
+    permission_classes = [IsAuthenticated, HasRole]
+    required_role = ROLE_SYSTEM_ADMINISTRATOR
+
+    def post(self, request, user_id):
+        target_user = get_object_or_404(User, pk=user_id)
+        action = request.data.get("action")
+        if action not in ("activate", "suspend", "deactivate"):
+            return Response({"detail": "Invalid action."}, status=status.HTTP_400_BAD_REQUEST)
+        # Prevent non-admin from acting on themselves for deactivation/suspension if last admin
+        if action == "deactivate" and target_user.pk == request.user.pk:
+            # Check if this is the only active admin
+            admin_role = Role.objects.filter(code=ROLE_SYSTEM_ADMINISTRATOR).first()
+            active_admins = (
+                User.objects.filter(is_active=True)
+                .filter(models.Q(is_superuser=True) | models.Q(user_roles__role=admin_role))
+                .distinct()
+            )
+            if active_admins.count() <= 1:
+                raise Conflict(
+                    "You cannot deactivate your own account as the only remaining active administrator."
+                )
+        # Perform state change
+        if action == "activate":
+            target_user.activate()
+        elif action == "suspend":
+            target_user.suspend()
+        elif action == "deactivate":
+            target_user.deactivate()
+        # Audit trail
+        record_audit_event(
+            action=f"account.{action}",
+            actor=request.user,
+            object_type="User",
+            object_id=str(target_user.id),
+            details={"status": target_user.status},
+            request=request,
+        )
+        return Response({"detail": f"User {action}d successfully."}, status=status.HTTP_200_OK)
