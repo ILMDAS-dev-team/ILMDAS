@@ -197,8 +197,10 @@ class DocumentFileView(StaffDocumentMixin, APIView):
         document = self.get_document_or_404(pk)
         body = services.read_document(document, actor=request.user, request=request)
         response = HttpResponse(body, content_type=document.content_type)
-        response["Content-Disposition"] = content_disposition_header(
-            as_attachment=True, filename=document.original_name
+        # Never None with as_attachment=True; the fallback only satisfies the type.
+        response["Content-Disposition"] = (
+            content_disposition_header(as_attachment=True, filename=document.original_name)
+            or "attachment"
         )
         response["X-Content-Type-Options"] = "nosniff"
         response["Cache-Control"] = "no-store"
