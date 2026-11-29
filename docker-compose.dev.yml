@@ -27,7 +27,7 @@ x-backend-env: &backend-env
   S3_BUCKET_NAME: ilmdas-files
   S3_REGION: us-east-1
   IIIF_ENDPOINT: ""
-  NOTIFICATION_EMAIL_PROVIDER: apps.notifications.providers.ConsoleEmailProvider
+  IIIF_FIXTURE_IDENTIFIER: fixture-image
 
 services:
   backend:
@@ -39,7 +39,7 @@ services:
     volumes:
       - ./backend:/app
     ports:
-      - "127.0.0.1:8011:8010"
+      - "127.0.0.1:8010:8010"
     depends_on:
       postgres:
         condition: service_healthy
