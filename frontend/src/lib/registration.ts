@@ -30,11 +30,15 @@ export type StaffAccount = {
   email: string
   status: string
   roles: { code: string; name: string }[]
+  /** False when the account was created but the invite email could not be sent. */
+  email_sent: boolean
 }
 
 type DetailResponse = { detail: string }
 
-export function registerAccount(input: RegistrationInput): Promise<DetailResponse> {
+export type RegistrationResponse = DetailResponse & { status: string; email_sent: boolean }
+
+export function registerAccount(input: RegistrationInput): Promise<RegistrationResponse> {
   return sendJson("/api/v1/auth/register/", input, "Your account could not be created.")
 }
 
@@ -60,4 +64,13 @@ export function acceptInvite(
 
 export function createStaffAccount(input: StaffAccountInput): Promise<StaffAccount> {
   return sendJson("/api/v1/users/staff/", input, "The staff account could not be created.")
+}
+
+/** Send a new invite to a staff account that hasn't set its password yet. */
+export function resendStaffInvite(userId: number): Promise<DetailResponse> {
+  return sendJson(
+    `/api/v1/users/${userId}/invite/resend/`,
+    undefined,
+    "The invite could not be sent."
+  )
 }

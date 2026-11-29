@@ -2,9 +2,12 @@ import { fireEvent, render, screen } from "@testing-library/react"
 import { RegisterForm } from "@/components/RegisterForm"
 import { ApiRequestError } from "@/lib/apiErrors"
 
-jest.mock("@/lib/registration", () => ({ registerAccount: jest.fn() }))
+jest.mock("@/lib/registration", () => ({
+  registerAccount: jest.fn(),
+  resendVerification: jest.fn(),
+}))
 
-import { registerAccount } from "@/lib/registration"
+import { registerAccount, resendVerification } from "@/lib/registration"
 
 const PASSWORD = "Irreecha-Lib-2026!" // pragma: allowlist secret
 
@@ -61,6 +64,8 @@ test("shows the backend's password message on the password field", async () => {
 
   expect(await screen.findByText("This password is too common.")).toBeInTheDocument()
   expect(screen.getByLabelText("Password")).toHaveAttribute("aria-invalid", "true")
+  // The field shows the message; no extra generic alert on top.
+  expect(screen.queryByRole("alert")).toBeNull()
 })
 
 test("shows the generic duplicate-account message", async () => {
@@ -86,4 +91,28 @@ test("disables the form while the request is in flight", async () => {
   expect(screen.getByRole("button", { name: "Creating account…" })).toBeDisabled()
   finish({ detail: "ok" })
   expect(await screen.findByRole("heading", { name: "Check your email" })).toBeInTheDocument()
+})
+
+test("the check-your-email screen can resend the verification email", async () => {
+  ;(registerAccount as jest.Mock).mockResolvedValue({ detail: "ok", email_sent: true })
+  ;(resendVerification as jest.Mock).mockResolvedValue({
+    detail: "If a pending account uses this email, a new link has been sent.",
+  })
+  render(<RegisterForm />)
+  fill()
+  fireEvent.click(screen.getByRole("button", { name: "Create account" }))
+
+  fireEvent.click(await screen.findByRole("button", { name: "Resend verification email" }))
+  expect(await screen.findByText(/a new link has been sent/)).toBeInTheDocument()
+  expect(resendVerification).toHaveBeenCalledWith("chaltu@example.org")
+})
+
+test("says so when the activation email could not be sent", async () => {
+  ;(registerAccount as jest.Mock).mockResolvedValue({ detail: "x", email_sent: false })
+  render(<RegisterForm />)
+  fill()
+  fireEvent.click(screen.getByRole("button", { name: "Create account" }))
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("couldn't send the activation email")
+  expect(screen.getByRole("button", { name: "Resend verification email" })).toBeEnabled()
 })

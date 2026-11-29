@@ -69,6 +69,8 @@ export type MembershipDocument = {
   content_type: string
   size: number
   uploaded_at: string
+  /** When a staff member checked the document; null until then. */
+  verified_at: string | null
 }
 
 export type MembershipRequest = {
@@ -142,6 +144,38 @@ export async function uploadDocument(requestId: number, file: File): Promise<Mem
 export function fetchRequestQueue(status: RequestStatus): Promise<StaffMembershipRequest[]> {
   const query = new URLSearchParams({ status })
   return getJson(`/api/v1/membership/manage/requests/?${query}`, "Could not load requests.")
+}
+
+/**
+ * Open an uploaded document for review. The file comes through the API (staff only), so
+ * it is fetched with the session and handed to the browser as a temporary object URL.
+ */
+export async function openDocument(document: MembershipDocument): Promise<void> {
+  const { response } = await apiFetch(`/api/v1/membership/manage/documents/${document.id}/file/`, {
+    method: "GET",
+    headers: { Accept: "*/*" },
+  })
+  if (!response.ok) {
+    throw await readApiError(response, "The document could not be opened.")
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const link = window.document.createElement("a")
+  link.href = url
+  link.download = document.original_name
+  link.rel = "noopener"
+  window.document.body.appendChild(link)
+  link.click()
+  link.remove()
+  // Give the browser a moment to start the download before releasing the blob.
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
+export function verifyDocument(documentId: number): Promise<MembershipDocument> {
+  return sendJson(
+    `/api/v1/membership/manage/documents/${documentId}/verify/`,
+    undefined,
+    "The document could not be marked as verified."
+  )
 }
 
 export function recordPayment(

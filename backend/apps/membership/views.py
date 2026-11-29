@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils.http import content_disposition_header
 from rest_framework import mixins, status, viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -18,7 +20,7 @@ from apps.audit.models import record_audit_event
 
 from . import services
 from .constants import MEMBERSHIP_APPROVER_ROLES, PLAN_MANAGER_ROLES
-from .models import MembershipPlan, MembershipRequest
+from .models import MembershipDocument, MembershipPlan, MembershipRequest
 from .serializers import (
     CreateRequestSerializer,
     DocumentSerializer,
@@ -175,6 +177,40 @@ class RecordPaymentView(StaffRequestMixin, APIView):
             request=request,
         )
         return Response(StaffMembershipRequestSerializer(updated).data)
+
+
+class StaffDocumentMixin(StaffRequestMixin):
+    def get_document_or_404(self, pk: int) -> MembershipDocument:
+        return get_object_or_404(
+            MembershipDocument.objects.select_related("request__user", "request__plan"), pk=pk
+        )
+
+
+class DocumentFileView(StaffDocumentMixin, APIView):
+    """Staff download an uploaded document to check it before approval.
+
+    The bytes go through the API so the private bucket is never exposed to browsers,
+    and every view is audited.
+    """
+
+    def get(self, request, pk: int):
+        document = self.get_document_or_404(pk)
+        body = services.read_document(document, actor=request.user, request=request)
+        response = HttpResponse(body, content_type=document.content_type)
+        response["Content-Disposition"] = content_disposition_header(
+            as_attachment=True, filename=document.original_name
+        )
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Cache-Control"] = "no-store"
+        return response
+
+
+class VerifyDocumentView(StaffDocumentMixin, APIView):
+    def post(self, request, pk: int):
+        document = services.verify_document(
+            self.get_document_or_404(pk), actor=request.user, request=request
+        )
+        return Response(DocumentSerializer(document).data)
 
 
 class ApproveRequestView(StaffRequestMixin, APIView):

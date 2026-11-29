@@ -63,3 +63,14 @@ test("a weak password shows the backend's message on the field", async () => {
   expect(await screen.findByText("This password is too short.")).toBeInTheDocument()
   expect(screen.queryByRole("alert")).toBeNull()
 })
+
+test("an incomplete link cannot be submitted", () => {
+  render(<AcceptInviteForm uid="" token="" />)
+  expect(screen.getByRole("alert")).toHaveTextContent("This link is incomplete")
+  const submit = screen.getByRole("button", { name: "Set password" })
+  expect(submit).toBeDisabled()
+  expect(screen.getByLabelText("New password")).toBeDisabled()
+  const form = submit.closest("form")
+  if (form) fireEvent.submit(form)
+  expect(acceptInvite).not.toHaveBeenCalled()
+})

@@ -112,6 +112,16 @@ class ObjectStorage:
             object_key=object_key,
         )
 
+    def get_private(self, object_key: str) -> bytes:
+        """Read a private object's bytes. Any failure is an ``ObjectStorageError``."""
+        client = self._client()
+        try:
+            response = client.get_object(Bucket=self.bucket, Key=object_key)
+            return response["Body"].read()
+        except Exception as exc:
+            logger.error("S3 get_object failed for key %s: %s", object_key, exc)
+            raise ObjectStorageError(f"Could not read object: {exc}") from exc
+
     def generate_presigned_upload(
         self,
         object_key: str,

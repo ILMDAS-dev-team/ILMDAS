@@ -1,9 +1,10 @@
 """Membership rules: requests, payment, approval, rejection and expiry (ILMDAS-554).
 
-Views stay thin and call these functions. They keep the member role and the
-subscription in step: approval grants both in one transaction, and expiry ends both.
-So no account holds the member role without a current subscription, unless an
-administrator assigns it by hand.
+Views stay thin and call these functions. Membership itself is the current
+subscription (see ``User.is_member``), so it ends the moment the period is over.
+Approval also grants the member role, marked ``source=membership``, for role lists
+and display; expiry removes that assignment. A member role an administrator assigned
+by hand (``source=manual``) is never removed here.
 
 Payment is recorded by staff for now (cash, bank transfer, or a reference from
 another channel). ``record_payment`` is the single entry point for "this request is
@@ -49,9 +50,11 @@ def add_months(moment: datetime, months: int) -> datetime:
 
 
 def current_subscription(user: Any) -> MembershipSubscription | None:
+    """The subscription in force now. Matches the check in ``User.is_member``."""
+    now = timezone.now()
     return (
         MembershipSubscription.objects.filter(
-            user=user, expired_at__isnull=True, ends_at__gt=timezone.now()
+            user=user, expired_at__isnull=True, starts_at__lte=now, ends_at__gt=now
         )
         .select_related("plan")
         .first()
@@ -141,6 +144,47 @@ def upload_document(
     return document
 
 
+def _audit_document(action: str, actor: Any, document: MembershipDocument, request: Any):
+    _audit(action, actor, document.request, request, document_id=document.pk)
+
+
+def read_document(
+    document: MembershipDocument,
+    *,
+    actor: Any,
+    request: Any = None,
+    storage: ObjectStorage | None = None,
+) -> bytes:
+    """Fetch a supporting document's bytes for staff review. Every view is audited."""
+    storage = storage or ObjectStorage()
+    try:
+        body = storage.get_private(document.object_key)
+    except ObjectStorageError as exc:
+        raise ServiceUnavailable() from exc
+    _audit_document("membership.document_viewed", actor, document, request)
+    return body
+
+
+def verify_document(
+    document: MembershipDocument, *, actor: Any, request: Any = None
+) -> MembershipDocument:
+    """A staff member confirms a document after checking it."""
+    with transaction.atomic():
+        locked = (
+            MembershipDocument.objects.select_for_update()
+            .select_related("request__user", "request__plan")
+            .get(pk=document.pk)
+        )
+        if not locked.request.is_open:
+            raise Conflict("Documents can only be verified while the request is in progress.")
+        if locked.verified_at is None:
+            locked.verified_at = timezone.now()
+            locked.verified_by = actor
+            locked.save(update_fields=["verified_at", "verified_by"])
+            _audit_document("membership.document_verified", actor, locked, request)
+    return locked
+
+
 def record_payment(
     membership_request: MembershipRequest,
     *,
@@ -183,8 +227,13 @@ def approve(membership_request: MembershipRequest, *, actor: Any, request: Any =
         )
         if locked.status != MembershipRequest.Status.AWAITING_APPROVAL:
             raise Conflict("Only a paid request that is awaiting approval can be approved.")
-        if locked.plan.requires_documents and not locked.documents.exists():
-            raise Conflict("This plan requires documents, and none have been uploaded.")
+        if locked.plan.requires_documents:
+            if not locked.documents.exists():
+                raise Conflict("This plan requires documents, and none have been uploaded.")
+            if not locked.documents.filter(verified_at__isnull=False).exists():
+                raise Conflict(
+                    "This plan requires documents. Open and verify one before approving."
+                )
 
         now = timezone.now()
         subscription = MembershipSubscription.objects.create(
@@ -195,8 +244,11 @@ def approve(membership_request: MembershipRequest, *, actor: Any, request: Any =
             ends_at=add_months(now, locked.plan.duration_months),
         )
         member_role = Role.objects.get(code=ROLE_MEMBER)
+        # A member role assigned by hand is kept as it is (and keeps its source).
         UserRole.objects.get_or_create(
-            user=locked.user, role=member_role, defaults={"assigned_by": actor}
+            user=locked.user,
+            role=member_role,
+            defaults={"assigned_by": actor, "source": UserRole.Source.MEMBERSHIP},
         )
         locked.status = MembershipRequest.Status.APPROVED
         locked.decided_by = actor
@@ -255,18 +307,28 @@ def reject(
 def expire_memberships(now: datetime | None = None) -> int:
     """End every subscription whose period is over, and remove the member role.
 
-    Idempotent: an already-expired subscription is skipped. The member role stays if
-    the account has another current subscription. Returns how many were expired.
+    Idempotent and safe to run concurrently: each subscription is claimed with a
+    conditional update, so only one run expires and audits it. The approval-granted
+    member role stays if the account has another current subscription; a role assigned
+    by hand is never removed. Returns how many were expired by this run.
     """
     now = now or timezone.now()
     expired = 0
-    due = MembershipSubscription.objects.filter(
-        expired_at__isnull=True, ends_at__lte=now
-    ).select_related("user", "plan")
-    for subscription in due:
+    due_ids = list(
+        MembershipSubscription.objects.filter(
+            expired_at__isnull=True, ends_at__lte=now
+        ).values_list("pk", flat=True)
+    )
+    for subscription_id in due_ids:
         with transaction.atomic():
-            subscription.expired_at = now
-            subscription.save(update_fields=["expired_at"])
+            claimed = MembershipSubscription.objects.filter(
+                pk=subscription_id, expired_at__isnull=True
+            ).update(expired_at=now)
+            if not claimed:  # another run got there first
+                continue
+            subscription = MembershipSubscription.objects.select_related("user", "plan").get(
+                pk=subscription_id
+            )
             still_current = (
                 MembershipSubscription.objects.filter(
                     user=subscription.user, expired_at__isnull=True, ends_at__gt=now
@@ -277,7 +339,9 @@ def expire_memberships(now: datetime | None = None) -> int:
             role_removed = False
             if not still_current:
                 deleted, _ = UserRole.objects.filter(
-                    user=subscription.user, role__code=ROLE_MEMBER
+                    user=subscription.user,
+                    role__code=ROLE_MEMBER,
+                    source=UserRole.Source.MEMBERSHIP,
                 ).delete()
                 role_removed = deleted > 0
             record_audit_event(

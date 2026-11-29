@@ -13,6 +13,8 @@ jest.mock("@/lib/membership", () => ({
   fetchManagedPlans: jest.fn(),
   createPlan: jest.fn(),
   updatePlan: jest.fn(),
+  openDocument: jest.fn(),
+  verifyDocument: jest.fn(),
 }))
 
 import { useAuth } from "@/context/AuthContext"
@@ -21,9 +23,11 @@ import {
   createPlan,
   fetchManagedPlans,
   fetchRequestQueue,
+  openDocument,
   recordPayment,
   rejectRequest,
   updatePlan,
+  verifyDocument,
 } from "@/lib/membership"
 
 function user(code: string) {
@@ -175,4 +179,52 @@ test("roles without approval rights see access denied and nothing is loaded", ()
 
   expect(screen.getByText("Access Denied")).toBeInTheDocument()
   expect(fetchRequestQueue).not.toHaveBeenCalled()
+})
+
+test("staff open a document and mark it verified", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: user("librarian"), loading: false })
+  const document = {
+    id: 21,
+    original_name: "id.pdf",
+    content_type: "application/pdf",
+    size: 10,
+    uploaded_at: "2026-11-28T09:30:00Z",
+    verified_at: null,
+  }
+  ;(fetchRequestQueue as jest.Mock).mockResolvedValue([
+    { ...request("awaiting_approval"), documents: [document] },
+  ])
+  ;(openDocument as jest.Mock).mockResolvedValue(undefined)
+  ;(verifyDocument as jest.Mock).mockResolvedValue({ ...document, verified_at: "now" })
+  render(<MembershipStaffPage />)
+
+  fireEvent.click(await screen.findByRole("button", { name: "Open id.pdf" }))
+  await waitFor(() => expect(openDocument).toHaveBeenCalledWith(document))
+
+  fireEvent.click(screen.getByRole("button", { name: "Mark id.pdf as verified" }))
+  await waitFor(() => expect(verifyDocument).toHaveBeenCalledWith(21))
+  await waitFor(() => expect(fetchRequestQueue).toHaveBeenCalledTimes(2))
+})
+
+test("a verified document is labelled as verified", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: user("librarian"), loading: false })
+  ;(fetchRequestQueue as jest.Mock).mockResolvedValue([
+    {
+      ...request("awaiting_approval"),
+      documents: [
+        {
+          id: 22,
+          original_name: "letter.pdf",
+          content_type: "application/pdf",
+          size: 10,
+          uploaded_at: "2026-11-28T09:30:00Z",
+          verified_at: "2026-11-28T10:30:00Z",
+        },
+      ],
+    },
+  ])
+  render(<MembershipStaffPage />)
+
+  expect(await screen.findByText("Verified")).toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: "Mark letter.pdf as verified" })).toBeNull()
 })

@@ -19,16 +19,13 @@ def seed_guest(apps, schema_editor):
     )
 
 
-def unseed_guest(apps, schema_editor):
-    Role = apps.get_model("accounts", "Role")
-    Role.objects.filter(code="guest").delete()
-
-
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0004_user_status_check_constraint"),
     ]
 
     operations = [
-        migrations.RunPython(seed_guest, unseed_guest),
+        # Reversing keeps the role: deleting it would cascade to every guest's only
+        # role assignment.
+        migrations.RunPython(seed_guest, migrations.RunPython.noop),
     ]

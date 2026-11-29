@@ -11,9 +11,18 @@ import { resendVerification, verifyEmail } from "@/lib/registration"
 
 beforeEach(() => jest.clearAllMocks())
 
+test("does not use the link until the person confirms", () => {
+  render(<VerifyEmail uid="MQ" token="abc" />)
+  expect(screen.getByRole("button", { name: "Verify my email" })).toBeEnabled()
+  expect(verifyEmail).not.toHaveBeenCalled()
+})
+
 test("verifies the link once and offers sign-in", async () => {
   ;(verifyEmail as jest.Mock).mockResolvedValue({ detail: "ok" })
   render(<VerifyEmail uid="MQ" token="abc" />)
+  const button = screen.getByRole("button", { name: "Verify my email" })
+  fireEvent.click(button)
+  fireEvent.click(button)
 
   expect(await screen.findByRole("status")).toHaveTextContent("Your email is verified")
   expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login")
@@ -31,6 +40,7 @@ test("an expired link shows the error and lets the person request a new one", as
     detail: "If a pending account uses this email, a new link has been sent.",
   })
   render(<VerifyEmail uid="MQ" token="old" />)
+  fireEvent.click(screen.getByRole("button", { name: "Verify my email" }))
 
   expect(await screen.findByRole("alert")).toHaveTextContent("invalid or has expired")
   fireEvent.change(screen.getByLabelText("Email address"), {
@@ -45,5 +55,6 @@ test("an expired link shows the error and lets the person request a new one", as
 test("an incomplete link is reported without calling the API", () => {
   render(<VerifyEmail uid="" token="" />)
   expect(screen.getByRole("alert")).toHaveTextContent("This link is incomplete")
+  expect(screen.queryByRole("button", { name: "Verify my email" })).toBeNull()
   expect(verifyEmail).not.toHaveBeenCalled()
 })

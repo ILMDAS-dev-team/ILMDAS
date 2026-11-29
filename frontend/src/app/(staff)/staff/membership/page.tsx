@@ -9,12 +9,15 @@ import {
   createPlan,
   fetchManagedPlans,
   fetchRequestQueue,
+  openDocument,
   PAYMENT_METHODS,
   recordPayment,
   rejectRequest,
   REQUEST_STATUS_LABELS,
   updatePlan,
+  verifyDocument,
   type ManagedPlan,
+  type MembershipDocument,
   type PlanInput,
   type RequestStatus,
   type StaffMembershipRequest,
@@ -135,6 +138,75 @@ function RequestActions({
   )
 }
 
+function DocumentList({
+  request,
+  onDone,
+}: {
+  request: StaffMembershipRequest
+  onDone: () => Promise<void>
+}) {
+  const [busyId, setBusyId] = useState<number | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  if (request.documents.length === 0) {
+    return <>{request.plan.requires_documents ? "Required, none uploaded" : "Not needed"}</>
+  }
+
+  async function run(
+    document: MembershipDocument,
+    action: () => Promise<unknown>,
+    after?: boolean
+  ) {
+    setBusyId(document.id)
+    setError(null)
+    try {
+      await action()
+      if (after) await onDone()
+    } catch (caught) {
+      setError(errorMessage(caught, "The action could not be completed."))
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const open = request.status === "awaiting_payment" || request.status === "awaiting_approval"
+
+  return (
+    <div>
+      <ul>
+        {request.documents.map((document) => (
+          <li key={document.id}>
+            {document.original_name}{" "}
+            <button
+              type="button"
+              disabled={busyId === document.id}
+              onClick={() => void run(document, () => openDocument(document))}
+              aria-label={`Open ${document.original_name}`}
+            >
+              Open
+            </button>{" "}
+            {document.verified_at ? (
+              <span>Verified</span>
+            ) : open ? (
+              <button
+                type="button"
+                disabled={busyId === document.id}
+                onClick={() => void run(document, () => verifyDocument(document.id), true)}
+                aria-label={`Mark ${document.original_name} as verified`}
+              >
+                Mark verified
+              </button>
+            ) : (
+              <span>Not verified</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {error ? <p role="alert">{error}</p> : null}
+    </div>
+  )
+}
+
 function RequestQueue() {
   const [status, setStatus] = useState<RequestStatus>("awaiting_approval")
   const [requests, setRequests] = useState<StaffMembershipRequest[] | null>(null)
@@ -205,11 +277,7 @@ function RequestQueue() {
                     : "Not paid"}
                 </td>
                 <td>
-                  {request.documents.length > 0
-                    ? request.documents.map((document) => document.original_name).join(", ")
-                    : request.plan.requires_documents
-                      ? "Required, none uploaded"
-                      : "Not needed"}
+                  <DocumentList request={request} onDone={() => load(status)} />
                 </td>
                 <td>{new Date(request.created_at).toLocaleDateString()}</td>
                 <td>

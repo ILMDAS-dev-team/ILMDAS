@@ -138,10 +138,19 @@ class StaffAccountCreateSerializer(serializers.Serializer):
         allow_empty=False,
     )
 
+    def validate_roles(self, value: list[str]) -> list[str]:
+        codes = list(dict.fromkeys(value))  # drop repeats, keep order
+        found = set(Role.objects.filter(code__in=codes).values_list("code", flat=True))
+        missing = [code for code in codes if code not in found]
+        if missing:
+            raise serializers.ValidationError(
+                f"These roles are not set up in the system: {', '.join(missing)}."
+            )
+        return codes
+
     def validate(self, attrs):
         if account_details_taken(attrs["username"], attrs["email"]):
             raise serializers.ValidationError(DUPLICATE_ACCOUNT_MESSAGE)
-        attrs["roles"] = list(dict.fromkeys(attrs["roles"]))  # drop repeats, keep order
         return attrs
 
 

@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import logging
+from contextlib import contextmanager
+
 from django.contrib.auth import authenticate, get_user_model, login, logout
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 
 from apps.accounts.constants import ROLE_SYSTEM_ADMINISTRATOR
@@ -19,6 +24,7 @@ from apps.accounts.emails import send_email_verification, send_staff_invite
 from apps.accounts.models import Role, UserAccountStatus, UserRole
 from apps.accounts.permissions import HasRole
 from apps.accounts.serializers import (
+    DUPLICATE_ACCOUNT_MESSAGE,
     AcceptInviteSerializer,
     AccountLinkSerializer,
     AssignRoleSerializer,
@@ -37,9 +43,11 @@ from apps.accounts.tokens import (
     staff_invite_tokens,
 )
 from apps.audit.models import AuditOutcome, record_audit_event
-from apps.core.exceptions import Conflict, InvalidCredentials
+from apps.core.exceptions import Conflict, InvalidCredentials, ServiceUnavailable
 
 from .throttling import LoginRateThrottle, RegistrationRateThrottle
+
+logger = logging.getLogger(__name__)
 
 User = get_user_model()
 
@@ -257,6 +265,48 @@ class SessionView(APIView):
 # Registration Views (ILMDAS-551, ILMDAS-552)
 
 
+@contextmanager
+def _duplicate_account_guard():
+    """Report a lost race for a username or email as the usual duplicate error.
+
+    The serializer checks first, but two requests can both pass that check; the
+    database constraint then rejects the second one.
+    """
+    try:
+        yield
+    except IntegrityError:
+        raise ValidationError(
+            {api_settings.NON_FIELD_ERRORS_KEY: [DUPLICATE_ACCOUNT_MESSAGE]}
+        ) from None
+
+
+def _audit_email_failure(action: str, user, request) -> None:
+    record_audit_event(
+        action=action,
+        actor=request.user if request.user.is_authenticated else user,
+        object_type="user",
+        object_id=str(user.id),
+        details={"target_user": user.username, "email_sent": False},
+        request=request,
+        outcome=AuditOutcome.FAILURE,
+    )
+
+
+def _send_account_email(send, user, request, action: str) -> bool:
+    """Send an account email after the account is saved. Returns whether it went out.
+
+    A delivery failure doesn't undo the account: the person can ask for a new link
+    (or an administrator can resend the invite), so the API reports ``email_sent``.
+    """
+    try:
+        send(user)
+    except Exception:
+        logger.exception("Account email could not be sent to user %s", user.pk)
+        _audit_email_failure(action, user, request)
+        return False
+    return True
+
+
 class AnonymousCsrfMixin:
     """Enforce CSRF on anonymous POSTs, as LoginView does (DRF skips it otherwise)."""
 
@@ -280,7 +330,7 @@ class StaffAccountCreateView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        with transaction.atomic():
+        with _duplicate_account_guard(), transaction.atomic():
             user = User.objects.create_user(
                 username=data["username"],
                 email=data["email"],
@@ -289,6 +339,7 @@ class StaffAccountCreateView(APIView):
                 last_name=data.get("last_name", ""),
                 status=UserAccountStatus.PENDING,
             )
+            # The serializer has checked that every requested role exists.
             roles = list(Role.objects.filter(code__in=data["roles"]))
             for role in roles:
                 UserRole.objects.get_or_create(
@@ -316,11 +367,43 @@ class StaffAccountCreateView(APIView):
                     },
                     request=request,
                 )
-        send_staff_invite(user)
+        email_sent = _send_account_email(send_staff_invite, user, request, "account.invite")
 
         body = UserSummarySerializer(user).data
         body["status"] = user.status
+        body["email_sent"] = email_sent
         return Response(body, status=status.HTTP_201_CREATED)
+
+
+class StaffInviteResendView(APIView):
+    """Send a new invite link to a staff account that has not been activated yet.
+
+    This is how an administrator recovers when the first invite was lost or could not
+    be sent. Self-registered accounts use ``verify-email/resend/`` instead.
+    """
+
+    permission_classes = [IsAuthenticated, HasRole]
+    required_role = ROLE_SYSTEM_ADMINISTRATOR
+
+    def post(self, request, user_id):
+        user = get_object_or_404(User, pk=user_id)
+        if user.status != UserAccountStatus.PENDING or user.has_usable_password():
+            raise Conflict("Only a staff account that is waiting for its invite can be re-invited.")
+        try:
+            send_staff_invite(user)
+        except Exception as exc:
+            logger.exception("Staff invite could not be resent to user %s", user.pk)
+            _audit_email_failure("account.invite.resent", user, request)
+            raise ServiceUnavailable() from exc
+        record_audit_event(
+            action="account.invite.resent",
+            actor=request.user,
+            object_type="user",
+            object_id=str(user.id),
+            details={"target_user": user.username},
+            request=request,
+        )
+        return Response({"detail": f"A new invite has been sent to '{user.username}'."})
 
 
 class AcceptInviteView(AnonymousCsrfMixin, APIView):
@@ -374,26 +457,35 @@ class RegisterView(AnonymousCsrfMixin, APIView):
         serializer = RegistrationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        user = User.objects.create_user(
-            username=data["username"],
-            email=data["email"],
-            password=data["password"],
-            first_name=data["first_name"],
-            last_name=data.get("last_name", ""),
-            status=UserAccountStatus.PENDING,
+        with _duplicate_account_guard(), transaction.atomic():
+            user = User.objects.create_user(
+                username=data["username"],
+                email=data["email"],
+                password=data["password"],
+                first_name=data["first_name"],
+                last_name=data.get("last_name", ""),
+                status=UserAccountStatus.PENDING,
+            )
+            record_audit_event(
+                action="account.registered",
+                actor=user,
+                object_type="user",
+                object_id=str(user.id),
+                request=request,
+            )
+        email_sent = _send_account_email(
+            send_email_verification, user, request, "account.verification_email"
         )
-        record_audit_event(
-            action="account.registered",
-            actor=user,
-            object_type="user",
-            object_id=str(user.id),
-            request=request,
-        )
-        send_email_verification(user)
         return Response(
             {
-                "detail": "Check your email for a link to activate your account.",
+                "detail": (
+                    "Check your email for a link to activate your account."
+                    if email_sent
+                    else "Your account is created, but the activation email could not be "
+                    "sent. Ask for a new link."
+                ),
                 "status": user.status,
+                "email_sent": email_sent,
             },
             status=status.HTTP_201_CREATED,
         )

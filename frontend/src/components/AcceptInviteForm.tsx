@@ -12,17 +12,19 @@ type AcceptInviteFormProps = {
 
 // A new staff member sets their own password from the invite link (ILMDAS-551).
 export function AcceptInviteForm({ uid, token }: AcceptInviteFormProps) {
+  const linkComplete = Boolean(uid && token)
   const [password, setPassword] = useState("")
   const [confirm, setConfirm] = useState("")
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [error, setError] = useState<string | null>(
-    uid && token ? null : "This link is incomplete. Open the link from your email again."
+    linkComplete ? null : "This link is incomplete. Open the link from your email again."
   )
   const [loading, setLoading] = useState(false)
   const [done, setDone] = useState(false)
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!linkComplete) return
     setError(null)
     const clientErrors: FieldErrors = {}
     if (!password) clientErrors.password = "Choose a password." // pragma: allowlist secret
@@ -78,7 +80,7 @@ export function AcceptInviteForm({ uid, token }: AcceptInviteFormProps) {
               autoComplete="new-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              disabled={loading}
+              disabled={loading || !linkComplete}
               aria-invalid={fieldErrors.password ? true : undefined}
               aria-describedby={fieldErrors.password ? "invite-password-error" : undefined}
             />
@@ -96,7 +98,7 @@ export function AcceptInviteForm({ uid, token }: AcceptInviteFormProps) {
               autoComplete="new-password"
               value={confirm}
               onChange={(event) => setConfirm(event.target.value)}
-              disabled={loading}
+              disabled={loading || !linkComplete}
               aria-invalid={fieldErrors.confirm ? true : undefined}
               aria-describedby={fieldErrors.confirm ? "invite-confirm-error" : undefined}
             />
@@ -113,7 +115,12 @@ export function AcceptInviteForm({ uid, token }: AcceptInviteFormProps) {
             {error}
           </p>
         ) : null}
-        <button type="submit" className="login-submit" disabled={loading} aria-busy={loading}>
+        <button
+          type="submit"
+          className="login-submit"
+          disabled={loading || !linkComplete}
+          aria-busy={loading}
+        >
           {loading ? "Saving…" : "Set password"}
         </button>
       </form>

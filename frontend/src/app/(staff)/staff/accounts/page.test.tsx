@@ -3,10 +3,13 @@ import StaffAccountsPage from "./page"
 import { ApiRequestError } from "@/lib/apiErrors"
 
 jest.mock("@/context/AuthContext", () => ({ useAuth: jest.fn() }))
-jest.mock("@/lib/registration", () => ({ createStaffAccount: jest.fn() }))
+jest.mock("@/lib/registration", () => ({
+  createStaffAccount: jest.fn(),
+  resendStaffInvite: jest.fn(),
+}))
 
 import { useAuth } from "@/context/AuthContext"
-import { createStaffAccount } from "@/lib/registration"
+import { createStaffAccount, resendStaffInvite } from "@/lib/registration"
 
 const admin = {
   id: 1,
@@ -87,4 +90,29 @@ test("non-administrators see access denied", () => {
   })
   render(<StaffAccountsPage />)
   expect(screen.getByText("Access Denied")).toBeInTheDocument()
+})
+
+test("a failed invite email can be resent", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: admin, loading: false })
+  ;(createStaffAccount as jest.Mock).mockResolvedValue({
+    id: 7,
+    username: "lensa",
+    email: "lensa@example.org",
+    status: "pending",
+    roles: [],
+    email_sent: false,
+  })
+  ;(resendStaffInvite as jest.Mock).mockResolvedValue({
+    detail: "A new invite has been sent to 'lensa'.",
+  })
+  render(<StaffAccountsPage />)
+  fill()
+  fireEvent.click(screen.getByRole("button", { name: "Create account and send invite" }))
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("could not be sent")
+  fireEvent.click(screen.getByRole("button", { name: "Resend invite" }))
+
+  expect(await screen.findByRole("status")).toHaveTextContent("A new invite has been sent")
+  expect(resendStaffInvite).toHaveBeenCalledWith(7)
+  expect(screen.queryByRole("button", { name: "Resend invite" })).toBeNull()
 })

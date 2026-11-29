@@ -3,7 +3,7 @@
 import { FormEvent, useState } from "react"
 import { RequireRole } from "@/components/RequireRole"
 import { errorFields, errorMessage, type FieldErrors } from "@/lib/apiErrors"
-import { createStaffAccount } from "@/lib/registration"
+import { createStaffAccount, resendStaffInvite, type StaffAccount } from "@/lib/registration"
 import { ROLE_NAMES, ROLE_SYSTEM_ADMINISTRATOR, STAFF_ROLE_CODES } from "@/lib/roles"
 
 type Draft = {
@@ -23,7 +23,9 @@ function StaffAccountForm() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [invited, setInvited] = useState<string | null>(null)
+  const [invited, setInvited] = useState<StaffAccount | null>(null)
+  const [resending, setResending] = useState(false)
+  const [resendMessage, setResendMessage] = useState<string | null>(null)
 
   function set(key: Exclude<keyof Draft, "roles">, value: string) {
     setDraft((current) => ({ ...current, [key]: value }))
@@ -40,6 +42,7 @@ function StaffAccountForm() {
     event.preventDefault()
     setError(null)
     setInvited(null)
+    setResendMessage(null)
     const clientErrors: FieldErrors = {}
     if (!draft.username.trim()) clientErrors.username = "Enter a username."
     if (!draft.email.trim()) clientErrors.email = "Enter an email address."
@@ -54,13 +57,27 @@ function StaffAccountForm() {
         username: draft.username.trim(),
         email: draft.email.trim(),
       })
-      setInvited(account.email)
+      setInvited(account)
       setDraft(EMPTY)
     } catch (caught) {
       setFieldErrors(errorFields(caught))
       setError(errorMessage(caught, "The staff account could not be created."))
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function onResend(account: StaffAccount) {
+    setResending(true)
+    setResendMessage(null)
+    try {
+      const { detail } = await resendStaffInvite(account.id)
+      setInvited({ ...account, email_sent: true })
+      setResendMessage(detail)
+    } catch (caught) {
+      setResendMessage(errorMessage(caught, "The invite could not be sent. Try again later."))
+    } finally {
+      setResending(false)
     }
   }
 
@@ -87,7 +104,26 @@ function StaffAccountForm() {
         The new staff member gets an email with a link to set their own password. The account
         can&apos;t sign in until they do.
       </p>
-      {invited ? <p role="status">Invite sent to {invited}.</p> : null}
+      {invited && invited.email_sent !== false && !resendMessage ? (
+        <p role="status">Invite sent to {invited.email}.</p>
+      ) : null}
+      {invited && invited.email_sent === false ? (
+        <div role="alert">
+          <p>
+            The account for {invited.username} was created, but the invite email to {invited.email}{" "}
+            could not be sent.
+          </p>
+          <button
+            type="button"
+            onClick={() => void onResend(invited)}
+            disabled={resending}
+            aria-busy={resending}
+          >
+            {resending ? "Sending…" : "Resend invite"}
+          </button>
+        </div>
+      ) : null}
+      {resendMessage ? <p role="status">{resendMessage}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
       <form onSubmit={onSubmit} aria-label="Register a staff account" noValidate>
         {text("first_name", "First name")}

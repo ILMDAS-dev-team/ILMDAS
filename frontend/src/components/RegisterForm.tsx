@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { FormEvent, useState } from "react"
 import { errorFields, errorMessage, type FieldErrors } from "@/lib/apiErrors"
-import { registerAccount } from "@/lib/registration"
+import { registerAccount, resendVerification } from "@/lib/registration"
 
 type Values = {
   username: string
@@ -47,6 +47,9 @@ export function RegisterForm() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [registeredEmail, setRegisteredEmail] = useState<string | null>(null)
+  const [emailSent, setEmailSent] = useState(true)
+  const [resending, setResending] = useState(false)
+  const [resendMessage, setResendMessage] = useState<string | null>(null)
 
   function update<K extends keyof Values>(key: K, value: Values[K]) {
     setValues((current) => ({ ...current, [key]: value }))
@@ -61,7 +64,7 @@ export function RegisterForm() {
 
     setLoading(true)
     try {
-      await registerAccount({
+      const result = await registerAccount({
         username: values.username.trim(),
         email: values.email.trim(),
         first_name: values.first_name.trim(),
@@ -69,12 +72,28 @@ export function RegisterForm() {
         password: values.password,
         accept_terms: values.accept_terms,
       })
+      setEmailSent(result.email_sent !== false)
       setRegisteredEmail(values.email.trim())
     } catch (caught) {
-      setFieldErrors(errorFields(caught))
-      setError(errorMessage(caught, FALLBACK_ERROR))
+      const fields = errorFields(caught)
+      setFieldErrors(fields)
+      // Field errors are shown next to their fields; the top alert is for everything else.
+      setError(Object.keys(fields).length > 0 ? null : errorMessage(caught, FALLBACK_ERROR))
     } finally {
       setLoading(false)
+    }
+  }
+
+  async function onResend(email: string) {
+    setResending(true)
+    setResendMessage(null)
+    try {
+      const { detail } = await resendVerification(email)
+      setResendMessage(detail)
+    } catch (caught) {
+      setResendMessage(errorMessage(caught, "No new link could be sent. Try again later."))
+    } finally {
+      setResending(false)
     }
   }
 
@@ -83,10 +102,31 @@ export function RegisterForm() {
       <section className="login-panel">
         <header className="login-intro">
           <h1>Check your email</h1>
-          <p className="login-subtitle" role="status">
-            We sent a link to {registeredEmail}. Open it to activate your account, then sign in.
-          </p>
+          {emailSent ? (
+            <p className="login-subtitle" role="status">
+              We sent a link to {registeredEmail}. Open it to activate your account, then sign in.
+            </p>
+          ) : (
+            <p className="login-error" role="alert">
+              Your account is created, but we couldn&apos;t send the activation email to{" "}
+              {registeredEmail}. Send it again below.
+            </p>
+          )}
         </header>
+        {resendMessage ? (
+          <p className="login-subtitle" role="status">
+            {resendMessage}
+          </p>
+        ) : null}
+        <button
+          type="button"
+          className="login-submit"
+          onClick={() => void onResend(registeredEmail)}
+          disabled={resending}
+          aria-busy={resending}
+        >
+          {resending ? "Sending…" : "Resend verification email"}
+        </button>
         <p className="login-footer">
           <span>Already verified?</span>
           <Link href="/login">Sign in</Link>

@@ -52,7 +52,7 @@ class PlanManageSerializer(serializers.ModelSerializer):
 class DocumentSerializer(serializers.ModelSerializer):
     class Meta:
         model = MembershipDocument
-        fields = ["id", "original_name", "content_type", "size", "uploaded_at"]
+        fields = ["id", "original_name", "content_type", "size", "uploaded_at", "verified_at"]
         read_only_fields = fields
 
 

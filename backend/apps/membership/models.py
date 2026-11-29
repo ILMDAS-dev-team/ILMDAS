@@ -150,12 +150,26 @@ class MembershipDocument(models.Model):
     original_name = models.CharField(max_length=255)
     size = models.PositiveIntegerField()
     uploaded_at = models.DateTimeField(auto_now_add=True)
+    # Set when a staff member has opened the document and confirmed it. Plans that
+    # require documents need at least one verified document before approval.
+    verified_at = models.DateTimeField(null=True, blank=True)
+    verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
 
     class Meta:
         ordering = ["uploaded_at", "id"]
 
     def __str__(self) -> str:
         return self.original_name
+
+    @property
+    def is_verified(self) -> bool:
+        return self.verified_at is not None
 
 
 class MembershipSubscription(models.Model):

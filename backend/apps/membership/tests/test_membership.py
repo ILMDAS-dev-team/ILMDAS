@@ -27,6 +27,7 @@ from apps.audit.models import AuditRecord
 from apps.core.storage import ObjectStorageError, StoredObject
 from apps.membership import services
 from apps.membership.models import (
+    MembershipDocument,
     MembershipPlan,
     MembershipRequest,
     MembershipSubscription,
@@ -41,20 +42,28 @@ class FakeStorage:
     """Stands in for ObjectStorage so tests don't need S3."""
 
     stored: list[str] = []
+    bodies: dict[str, bytes] = {}
     fail = False
 
     def put_private(self, object_key, body, content_type="application/octet-stream"):
         if FakeStorage.fail:
             raise ObjectStorageError("storage is down")
         FakeStorage.stored.append(object_key)
+        FakeStorage.bodies[object_key] = body
         return StoredObject(
             reference=f"s3://test/{object_key}", checksum_sha256="0" * 64, object_key=object_key
         )
+
+    def get_private(self, object_key):
+        if FakeStorage.fail:
+            raise ObjectStorageError("storage is down")
+        return FakeStorage.bodies[object_key]
 
 
 @pytest.fixture(autouse=True)
 def fake_storage(monkeypatch):
     FakeStorage.stored = []
+    FakeStorage.bodies = {}
     FakeStorage.fail = False
     monkeypatch.setattr(services, "ObjectStorage", FakeStorage)
     return FakeStorage
@@ -119,6 +128,17 @@ def _paid_request(api_client, guest, librarian, plan) -> int:
     )
     assert paid.status_code == 200
     return request_id
+
+
+def _upload(api_client, guest, request_id: int, name: str = "id.pdf") -> int:
+    api_client.force_authenticate(guest)
+    uploaded = api_client.post(
+        f"/api/v1/membership/requests/{request_id}/documents/",
+        {"file": SimpleUploadedFile(name, PDF_BYTES)},
+        format="multipart",
+    )
+    assert uploaded.status_code == 201
+    return uploaded.data["id"]
 
 
 def test_membership_package_imports():
@@ -405,16 +425,24 @@ def test_plan_with_documents_needs_a_document_before_approval(
     assert blocked.status_code == 409
     assert blocked.data["errors"] == ["This plan requires documents, and none have been uploaded."]
 
-    api_client.force_authenticate(guest)
-    api_client.post(
-        f"/api/v1/membership/requests/{request_id}/documents/",
-        {"file": SimpleUploadedFile("id.pdf", PDF_BYTES)},
-        format="multipart",
-    )
+    document_id = _upload(api_client, guest, request_id)
     api_client.force_authenticate(librarian)
+    unverified = api_client.post(f"/api/v1/membership/manage/requests/{request_id}/approve/")
+    assert unverified.status_code == 409
+    assert unverified.data["errors"] == [
+        "This plan requires documents. Open and verify one before approving."
+    ]
+
+    verified = api_client.post(f"/api/v1/membership/manage/documents/{document_id}/verify/")
+    assert verified.status_code == 200
+    assert verified.data["verified_at"] is not None
+    document = MembershipDocument.objects.get(pk=document_id)
+    assert document.verified_by == librarian
+
     approved = api_client.post(f"/api/v1/membership/manage/requests/{request_id}/approve/")
     assert approved.status_code == 200
     assert ROLE_MEMBER in _roles(guest)
+    assert "membership.document_verified" in _actions()
 
 
 @pytest.mark.django_db
@@ -543,7 +571,9 @@ def test_expiry_keeps_the_role_while_another_subscription_is_current(guest, plan
     make_user("x")  # roles seeded
     from apps.accounts.models import Role, UserRole
 
-    UserRole.objects.create(user=guest, role=Role.objects.get(code=ROLE_MEMBER))
+    UserRole.objects.create(
+        user=guest, role=Role.objects.get(code=ROLE_MEMBER), source=UserRole.Source.MEMBERSHIP
+    )
 
     assert services.expire_memberships() == 1
     assert ROLE_MEMBER in _roles(guest)
@@ -610,3 +640,139 @@ def test_guests_are_denied_member_only_endpoints():
 
     anonymous_request = factory.get("/member-only/")
     assert view(anonymous_request).status_code in (401, 403)
+
+
+@pytest.mark.django_db
+def test_expired_membership_loses_access_before_the_expiry_job_runs(
+    api_client, guest, librarian, plan
+):
+    request_id = _paid_request(api_client, guest, librarian, plan)
+    api_client.post(f"/api/v1/membership/manage/requests/{request_id}/approve/")
+    MembershipSubscription.objects.update(ends_at=timezone.now() - timedelta(minutes=1))
+
+    # No expiry run: the approval-granted role is still there, but it no longer counts.
+    assert ROLE_MEMBER in _roles(guest)
+    guest.refresh_from_db()
+    assert guest.is_member is False
+
+    member_request = APIRequestFactory().get("/member-only/")
+    force_authenticate(member_request, user=guest)
+    assert _MemberOnlyView.as_view()(member_request).status_code == 403
+
+    api_client.force_authenticate(guest)
+    me = api_client.get("/api/v1/membership/me/")
+    assert me.data["isMember"] is False
+    assert me.data["subscription"] is None
+
+
+@pytest.mark.django_db
+def test_expiry_keeps_a_member_role_assigned_by_hand(api_client, guest, librarian, plan):
+    from apps.accounts.models import Role, UserRole
+
+    UserRole.objects.create(user=guest, role=Role.objects.get(code=ROLE_MEMBER))  # manual
+    request_id = _paid_request(api_client, guest, librarian, plan)
+    api_client.post(f"/api/v1/membership/manage/requests/{request_id}/approve/")
+    subscription = MembershipSubscription.objects.get()
+
+    assert services.expire_memberships(now=subscription.ends_at + timedelta(seconds=1)) == 1
+    assert ROLE_MEMBER in _roles(guest)
+    assert UserRole.objects.get(user=guest, role__code=ROLE_MEMBER).source == "manual"
+    assert guest.is_member is True
+    record = AuditRecord.objects.get(action="membership.expired")
+    assert record.details["member_role_removed"] is False
+
+
+@pytest.mark.django_db
+def test_approval_marks_the_member_role_as_from_membership(api_client, guest, librarian, plan):
+    from apps.accounts.models import UserRole
+
+    request_id = _paid_request(api_client, guest, librarian, plan)
+    api_client.post(f"/api/v1/membership/manage/requests/{request_id}/approve/")
+    assert UserRole.objects.get(user=guest, role__code=ROLE_MEMBER).source == "membership"
+
+
+@pytest.mark.django_db
+def test_a_subscription_claimed_by_another_run_is_not_expired_twice(
+    api_client, guest, librarian, plan, monkeypatch
+):
+    request_id = _paid_request(api_client, guest, librarian, plan)
+    api_client.post(f"/api/v1/membership/manage/requests/{request_id}/approve/")
+    subscription = MembershipSubscription.objects.get()
+    after_end = subscription.ends_at + timedelta(seconds=1)
+
+    # Simulate a parallel run that claimed the row after this run listed it as due.
+    real_filter = MembershipSubscription.objects.filter
+
+    def filter_then_claim(*args, **kwargs):
+        result = real_filter(*args, **kwargs)
+        if kwargs.get("pk") == subscription.pk:
+            real_filter(pk=subscription.pk).update(expired_at=after_end)
+        return result
+
+    monkeypatch.setattr(MembershipSubscription.objects, "filter", filter_then_claim)
+    assert services.expire_memberships(now=after_end) == 0
+    assert "membership.expired" not in _actions()
+
+
+# ---- Document review ----
+
+
+@pytest.mark.django_db
+def test_staff_download_an_uploaded_document(api_client, guest, librarian, documented_plan):
+    request_id = _request_as(api_client, guest, documented_plan.slug).data["id"]
+    document_id = _upload(api_client, guest, request_id, name="passport scan.pdf")
+
+    api_client.force_authenticate(librarian)
+    response = api_client.get(f"/api/v1/membership/manage/documents/{document_id}/file/")
+    assert response.status_code == 200
+    assert response.content == PDF_BYTES
+    assert response["Content-Type"] == "application/pdf"
+    assert response["Content-Disposition"].startswith("attachment;")
+    assert "passport scan.pdf" in response["Content-Disposition"]
+    assert response["X-Content-Type-Options"] == "nosniff"
+    assert response["Cache-Control"] == "no-store"
+    assert "membership.document_viewed" in _actions()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("roles", [(), (ROLE_JOURNAL_EDITOR,)])
+def test_only_approvers_can_open_or_verify_documents(api_client, guest, documented_plan, roles):
+    request_id = _request_as(api_client, guest, documented_plan.slug).data["id"]
+    document_id = _upload(api_client, guest, request_id)
+
+    for user in (guest, make_user("other", *roles)):
+        api_client.force_authenticate(user)
+        opened = api_client.get(f"/api/v1/membership/manage/documents/{document_id}/file/")
+        verified = api_client.post(f"/api/v1/membership/manage/documents/{document_id}/verify/")
+        assert opened.status_code == 403
+        assert verified.status_code == 403
+    assert MembershipDocument.objects.get(pk=document_id).verified_at is None
+
+
+@pytest.mark.django_db
+def test_document_download_reports_storage_failure(api_client, guest, librarian, documented_plan):
+    request_id = _request_as(api_client, guest, documented_plan.slug).data["id"]
+    document_id = _upload(api_client, guest, request_id)
+    FakeStorage.fail = True
+
+    api_client.force_authenticate(librarian)
+    response = api_client.get(f"/api/v1/membership/manage/documents/{document_id}/file/")
+    assert response.status_code == 503
+
+
+@pytest.mark.django_db
+def test_documents_cannot_be_verified_after_the_decision(
+    api_client, guest, librarian, documented_plan
+):
+    request_id = _request_as(api_client, guest, documented_plan.slug).data["id"]
+    document_id = _upload(api_client, guest, request_id)
+    api_client.force_authenticate(librarian)
+    api_client.post(
+        f"/api/v1/membership/manage/requests/{request_id}/reject/",
+        {"reason": "Wrong plan."},
+        format="json",
+    )
+
+    response = api_client.post(f"/api/v1/membership/manage/documents/{document_id}/verify/")
+    assert response.status_code == 409
+    assert MembershipDocument.objects.get(pk=document_id).verified_at is None

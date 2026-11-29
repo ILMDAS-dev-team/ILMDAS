@@ -441,3 +441,155 @@ def client_with_csrf_checks():
     from rest_framework.test import APIClient
 
     return APIClient(enforce_csrf_checks=True)
+
+
+# ---- Recovery and races (PR #17 review) ----
+
+
+def _failing_send_mail(*args, **kwargs):
+    raise ConnectionRefusedError("SMTP is down")
+
+
+@pytest.mark.django_db
+def test_failed_invite_email_is_reported_and_can_be_resent(api_client, monkeypatch):
+    admin = make_user("admin", ROLE_SYSTEM_ADMINISTRATOR)
+    api_client.force_authenticate(admin)
+    monkeypatch.setattr("apps.accounts.emails.send_mail", _failing_send_mail)
+
+    created = api_client.post(
+        "/api/v1/users/staff/",
+        {"username": "lib2", "email": "lib2@example.org", "roles": [ROLE_LIBRARIAN]},
+        format="json",
+    )
+    assert created.status_code == 201
+    assert created.data["email_sent"] is False
+    failure = AuditRecord.objects.get(action="account.invite")
+    assert failure.outcome == "failure"
+
+    monkeypatch.undo()
+    staff = User.objects.get(username="lib2")
+    resent = api_client.post(f"/api/v1/users/{staff.pk}/invite/resend/")
+    assert resent.status_code == 200
+    assert len(mail.outbox) == 1
+    assert "account.invite.resent" in _actions()
+
+    accepted = api_client.post(
+        "/api/v1/auth/invite/accept/",
+        {**_link_params(mail.outbox[0]), "password": STRONG_PASSWORD},
+        format="json",
+    )
+    assert accepted.status_code == 200
+
+
+@pytest.mark.django_db
+def test_successful_invite_reports_email_sent(api_client):
+    api_client.force_authenticate(make_user("admin", ROLE_SYSTEM_ADMINISTRATOR))
+    created = api_client.post(
+        "/api/v1/users/staff/",
+        {"username": "lib3", "email": "lib3@example.org", "roles": [ROLE_LIBRARIAN]},
+        format="json",
+    )
+    assert created.data["email_sent"] is True
+
+
+@pytest.mark.django_db
+def test_invite_resend_is_for_pending_staff_only(api_client):
+    api_client.force_authenticate(make_user("admin", ROLE_SYSTEM_ADMINISTRATOR))
+    active = make_user("active_staff", ROLE_LIBRARIAN)
+    self_registered = User.objects.create_user(
+        username="pending_guest",
+        email="pending@example.org",
+        password=STRONG_PASSWORD,
+        status=UserAccountStatus.PENDING,
+    )
+    for user in (active, self_registered):
+        response = api_client.post(f"/api/v1/users/{user.pk}/invite/resend/")
+        assert response.status_code == 409
+    assert mail.outbox == []
+
+
+@pytest.mark.django_db
+def test_only_administrators_resend_invites(api_client):
+    pending = User.objects.create_user(
+        username="pending_staff",
+        email="ps@example.org",
+        password=None,
+        status=UserAccountStatus.PENDING,
+    )
+    api_client.force_authenticate(make_user("mgr", ROLE_MANAGER))
+    response = api_client.post(f"/api/v1/users/{pending.pk}/invite/resend/")
+    assert response.status_code == 403
+    assert mail.outbox == []
+
+
+@pytest.mark.django_db
+def test_failed_resend_is_unavailable(api_client, monkeypatch):
+    api_client.force_authenticate(make_user("admin", ROLE_SYSTEM_ADMINISTRATOR))
+    pending = User.objects.create_user(
+        username="pending_staff",
+        email="ps@example.org",
+        password=None,
+        status=UserAccountStatus.PENDING,
+    )
+    monkeypatch.setattr("apps.accounts.emails.send_mail", _failing_send_mail)
+    response = api_client.post(f"/api/v1/users/{pending.pk}/invite/resend/")
+    assert response.status_code == 503
+
+
+@pytest.mark.django_db
+def test_failed_verification_email_is_reported(api_client, monkeypatch):
+    monkeypatch.setattr("apps.accounts.emails.send_mail", _failing_send_mail)
+    response = api_client.post("/api/v1/auth/register/", _registration(), format="json")
+    assert response.status_code == 201
+    assert response.data["email_sent"] is False
+    assert User.objects.get(username="chaltu").status == UserAccountStatus.PENDING
+
+    monkeypatch.undo()
+    resent = api_client.post(
+        "/api/v1/auth/verify-email/resend/", {"email": "chaltu@example.org"}, format="json"
+    )
+    assert resent.status_code == 200
+    assert len(mail.outbox) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"username": "existing", "email": "fresh@example.org"},
+        {"username": "fresh", "email": "Existing@Example.org"},
+    ],
+)
+def test_lost_registration_race_gets_the_generic_error(api_client, monkeypatch, overrides):
+    make_user("existing", email="existing@example.org")
+    # Both requests passed the serializer's check; the database decides.
+    monkeypatch.setattr("apps.accounts.serializers.account_details_taken", lambda *_: False)
+
+    response = api_client.post("/api/v1/auth/register/", _registration(**overrides), format="json")
+    assert response.status_code == 400
+    assert response.data["errors"] == {"non_field_errors": [DUPLICATE_ACCOUNT_MESSAGE]}
+
+    api_client.force_authenticate(make_user("admin", ROLE_SYSTEM_ADMINISTRATOR))
+    staff = api_client.post(
+        "/api/v1/users/staff/", {**overrides, "roles": [ROLE_LIBRARIAN]}, format="json"
+    )
+    assert staff.status_code == 400
+    assert staff.data["errors"] == {"non_field_errors": [DUPLICATE_ACCOUNT_MESSAGE]}
+    assert not User.objects.filter(username="fresh").exists()
+
+
+@pytest.mark.django_db
+def test_staff_registration_rejects_roles_missing_from_the_database(api_client):
+    from apps.accounts.models import Role
+
+    api_client.force_authenticate(make_user("admin", ROLE_SYSTEM_ADMINISTRATOR))
+    Role.objects.filter(code=ROLE_LIBRARIAN).delete()
+    response = api_client.post(
+        "/api/v1/users/staff/",
+        {"username": "lib4", "email": "lib4@example.org", "roles": [ROLE_LIBRARIAN]},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "roles" in response.data["errors"]
+    assert not User.objects.filter(username="lib4").exists()
+    assert mail.outbox == []
