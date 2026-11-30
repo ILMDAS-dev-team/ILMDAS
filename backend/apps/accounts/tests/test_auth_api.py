@@ -5,6 +5,7 @@ from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 
 from apps.accounts.models import UserAccountStatus, UserRole
+from apps.accounts.views import CsrfCookieView
 
 UserAccount = get_user_model()
 TEST_PASSWORD = "correct-horse-pass"  # pragma: allowlist secret
@@ -42,6 +43,37 @@ def test_login_success_creates_session_and_updates_last_login(api_client, active
     me = api_client.get("/api/v1/auth/me/")
     assert me.status_code == 200
     assert me.data["authenticated"] is True
+
+
+@pytest.mark.django_db
+def test_login_with_email_signs_in_that_account(api_client):
+    UserAccount.objects.create_user(
+        username="reader", email="Reader@Example.org", password=TEST_PASSWORD
+    )
+    response = api_client.post(
+        "/api/v1/auth/login/",
+        {"username": "reader@example.org", "password": TEST_PASSWORD},
+        format="json",
+    )
+    assert response.status_code == 200
+    assert response.data["username"] == "reader"
+
+
+@pytest.mark.django_db
+def test_login_with_email_and_wrong_password_is_generic_error(api_client):
+    UserAccount.objects.create_user(
+        username="reader", email="reader@example.org", password=TEST_PASSWORD
+    )
+    response = api_client.post(
+        "/api/v1/auth/login/",
+        {
+            "username": "reader@example.org",
+            "password": "wrong-secret-val",  # pragma: allowlist secret
+        },
+        format="json",
+    )
+    assert response.status_code == 401
+    assert response.data["code"] == "authentication_error"
 
 
 @pytest.mark.django_db
@@ -103,6 +135,26 @@ def test_csrf_endpoint_sets_cookie(api_client):
     assert response.status_code == 200
     assert "csrfToken" in response.data
     assert "csrftoken" in response.cookies
+
+
+def test_csrf_endpoint_is_not_throttled():
+    # Every sign-in fetches a token first; the anonymous daily limit must not block it.
+    assert CsrfCookieView().get_throttles() == []
+
+
+@pytest.mark.django_db
+def test_login_from_127_0_0_1_frontend_origin_is_allowed(active_user):
+    client = APIClient(enforce_csrf_checks=True)
+    token = client.get("/api/v1/auth/csrf/").data["csrfToken"]
+    response = client.post(
+        "/api/v1/auth/login/",
+        {"username": "active", "password": TEST_PASSWORD},
+        format="json",
+        HTTP_X_CSRFTOKEN=token,
+        HTTP_ORIGIN="http://127.0.0.1:3010",
+    )
+    assert response.status_code == 200
+    assert response["Access-Control-Allow-Origin"] == "http://127.0.0.1:3010"
 
 
 @pytest.mark.django_db

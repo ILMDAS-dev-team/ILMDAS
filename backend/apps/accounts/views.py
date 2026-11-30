@@ -191,10 +191,27 @@ class CsrfCookieView(APIView):
 
     authentication_classes: list = []
     permission_classes = [AllowAny]
+    # Not throttled: every sign-in and form fetches a token first, so the 100/day
+    # anonymous limit would block logins with "CSRF token missing". Login has its own limit.
+    throttle_classes: list = []
 
     @method_decorator(ensure_csrf_cookie)
     def get(self, request):
         return Response({"csrfToken": get_token(request)})
+
+
+def _login_username(identifier: str) -> str:
+    """The sign-in form accepts an email or a username; Django authenticates by username.
+
+    An email that belongs to exactly one account signs in as that account. Anything
+    else is passed through unchanged, so unknown emails fail like unknown usernames.
+    """
+    if "@" not in identifier or User.objects.filter(username=identifier).exists():
+        return identifier
+    matches = list(
+        User.objects.filter(email__iexact=identifier).values_list("username", flat=True)[:2]
+    )
+    return matches[0] if len(matches) == 1 else identifier
 
 
 class LoginView(APIView):
@@ -213,7 +230,7 @@ class LoginView(APIView):
         username = serializer.validated_data["username"]
         password = serializer.validated_data["password"]
 
-        user = authenticate(request, username=username, password=password)
+        user = authenticate(request, username=_login_username(username), password=password)
         if user is None:
             record_audit_event(
                 action="auth.login.failed",

@@ -59,6 +59,33 @@ test("shows a generic error when sign-in fails", async () => {
   expect(navigateTo).not.toHaveBeenCalled()
 })
 
+test("explains a failed CSRF check instead of blaming the password", async () => {
+  apiFetch.mockResolvedValue({ response: { ok: false, status: 403 } })
+
+  render(<LoginForm title="Sign in" redirectTo="/" />)
+  fireEvent.change(screen.getByLabelText("Email or member ID"), { target: { value: "someone" } })
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret" } })
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }))
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Your session has expired. Reload the page and try again."
+  )
+  expect(navigateTo).not.toHaveBeenCalled()
+})
+
+test("tells the user to wait when sign-in is rate limited", async () => {
+  apiFetch.mockResolvedValue({ response: { ok: false, status: 429 } })
+
+  render(<LoginForm title="Sign in" redirectTo="/" />)
+  fireEvent.change(screen.getByLabelText("Email or member ID"), { target: { value: "someone" } })
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret" } })
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }))
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Too many attempts. Wait a few minutes and try again."
+  )
+})
+
 test("shows loading state while signing in", async () => {
   let resolveFetch: (value: unknown) => void = () => undefined
   apiFetch.mockReturnValue(
