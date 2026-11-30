@@ -16,7 +16,9 @@ x-backend-env: &backend-env
   DATABASE_URL: postgres://ilmdas:ilmdas@postgres:5432/ilmdas # pragma: allowlist secret
   ILMDAS_ENVIRONMENT: development
   ALLOWED_HOSTS: localhost,127.0.0.1,backend
-  CORS_ALLOWED_ORIGINS: http://localhost:3010
+  # Open the frontend and the API on the same hostname (both localhost or both
+  # 127.0.0.1): mixing them makes the browser drop the CSRF and session cookies.
+  CORS_ALLOWED_ORIGINS: http://localhost:3010,http://127.0.0.1:3010
   ELASTICSEARCH_URL: http://elasticsearch:9200
   ELASTICSEARCH_INDEX: ilmdas-catalogue
   S3_ENDPOINT_URL: http://minio:9000
