@@ -1,6 +1,7 @@
 "use client"
 
 import { FormEvent, useCallback, useEffect, useState } from "react"
+import { MemberRegistry } from "@/components/MemberRegistry"
 import { RequireRole } from "@/components/RequireRole"
 import { useAuth } from "@/context/AuthContext"
 import { errorFields, errorMessage, type FieldErrors } from "@/lib/apiErrors"
@@ -535,6 +536,7 @@ function MembershipWorkspace() {
   return (
     <section>
       <h1>Membership</h1>
+      <MemberRegistry />
       <RequestQueue />
       {hasAnyRole(user, PLAN_MANAGER_ROLES) ? <PlanManager /> : null}
     </section>
