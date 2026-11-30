@@ -2,7 +2,13 @@
 
 from django.contrib import admin
 
-from .models import MembershipDocument, MembershipPlan, MembershipRequest, MembershipSubscription
+from .models import (
+    Member,
+    MembershipDocument,
+    MembershipPlan,
+    MembershipRequest,
+    MembershipSubscription,
+)
 
 
 @admin.register(MembershipPlan)
@@ -51,6 +57,21 @@ class MembershipSubscriptionAdmin(admin.ModelAdmin):
     list_display = ("user", "plan", "starts_at", "ends_at", "expired_at")
     list_filter = ("plan",)
     search_fields = ("user__username",)
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+
+@admin.register(Member)
+class MemberAdmin(admin.ModelAdmin):
+    """Read-only: members are registered and maintained through the audited API."""
+
+    list_display = ("member_number", "first_name", "last_name", "category", "status", "created_at")
+    list_filter = ("status", "category")
+    search_fields = ("member_number", "digital_id", "first_name", "last_name", "email")
 
     def has_add_permission(self, request) -> bool:
         return False
