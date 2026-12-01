@@ -4,6 +4,25 @@ import { LanguageProvider } from "@/context/LanguageContext"
 
 jest.mock("next/navigation", () => ({ usePathname: jest.fn() }))
 
+type MockAuth = { user: unknown; loading: boolean; isStaff: () => boolean }
+let mockAuth: MockAuth = { user: null, loading: false, isStaff: () => false }
+jest.mock("@/context/AuthContext", () => ({ useAuth: () => mockAuth }))
+
+beforeEach(() => {
+  mockAuth = { user: null, loading: false, isStaff: () => false }
+  // The language test switches to Afaan Oromo and stores it in a cookie; start in English.
+  document.cookie = "ilmdas_lang=; path=/; max-age=0"
+})
+
+const member = {
+  id: 7,
+  username: "abebe",
+  email: "abebe@example.org",
+  first_name: "Abebe",
+  last_name: "Kebede",
+  roles: [{ code: "member", name: "Member" }],
+}
+
 const links = [
   { href: "/", label: "Home", translationKey: "nav.home" },
   { href: "/opac", label: "E-Book", translationKey: "nav.ebooks" },
@@ -60,4 +79,65 @@ test("language selection and mobile menu are keyboard accessible", () => {
   fireEvent.click(toggle)
   expect(toggle).toHaveAttribute("aria-expanded", "true")
   expect(screen.getByRole("navigation", { name: "Public" })).toHaveClass("site-nav--open")
+})
+
+test("shows the sign-in button when nobody is signed in", () => {
+  renderHeader("/")
+
+  expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login")
+  expect(screen.queryByRole("button", { name: /Account menu/ })).toBeNull()
+})
+
+test("shows no sign-in button while the session is loading", () => {
+  mockAuth = { user: null, loading: true, isStaff: () => false }
+  renderHeader("/")
+
+  expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull()
+})
+
+test("shows the signed-in user with an account menu instead of sign in", () => {
+  mockAuth = { user: member, loading: false, isStaff: () => false }
+  renderHeader("/")
+
+  expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull()
+  const toggle = screen.getByRole("button", { name: "Account menu: Abebe Kebede" })
+  expect(toggle).toHaveTextContent("AK")
+  expect(toggle).toHaveAttribute("aria-expanded", "false")
+
+  fireEvent.click(toggle)
+  expect(toggle).toHaveAttribute("aria-expanded", "true")
+  expect(screen.getByText("abebe@example.org")).toBeInTheDocument()
+  expect(screen.getByRole("menuitem", { name: "My profile" })).toHaveAttribute(
+    "href",
+    "/membership"
+  )
+  expect(screen.getByRole("menuitem", { name: "Sign out" })).toHaveAttribute("href", "/logout")
+  expect(screen.queryByRole("menuitem", { name: "Staff portal" })).toBeNull()
+
+  fireEvent.keyDown(document, { key: "Escape" })
+  expect(toggle).toHaveAttribute("aria-expanded", "false")
+})
+
+test("offers the staff portal to staff users", () => {
+  mockAuth = {
+    user: { ...member, roles: [{ code: "librarian", name: "Librarian" }] },
+    loading: false,
+    isStaff: () => true,
+  }
+  renderHeader("/")
+
+  fireEvent.click(screen.getByRole("button", { name: /Account menu/ }))
+  expect(screen.getByRole("menuitem", { name: "Staff portal" })).toHaveAttribute("href", "/staff")
+})
+
+test("falls back to the username when the user has no name", () => {
+  mockAuth = {
+    user: { ...member, first_name: "", last_name: "" },
+    loading: false,
+    isStaff: () => false,
+  }
+  renderHeader("/")
+
+  const toggle = screen.getByRole("button", { name: "Account menu: abebe" })
+  expect(toggle).toHaveTextContent("A")
 })

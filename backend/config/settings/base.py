@@ -181,7 +181,9 @@ PASSWORD_RESET_TIMEOUT = int(os.environ.get("ACCOUNT_LINK_TIMEOUT_SECONDS") or s
 
 CORS_ALLOWED_ORIGINS = [
     origin.strip()
-    for origin in os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:3010").split(",")
+    for origin in os.environ.get(
+        "CORS_ALLOWED_ORIGINS", "http://localhost:3010,http://127.0.0.1:3010"
+    ).split(",")
     if origin.strip()
 ]
 # The frontend (another origin in development) sends the session cookie and the

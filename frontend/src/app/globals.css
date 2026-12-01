@@ -557,6 +557,100 @@ body {
   flex-shrink: 0;
 }
 
+/* Signed-in account menu in the public header */
+.account-placeholder {
+  display: inline-block;
+  width: 96px;
+  height: 44px;
+}
+
+.account-menu {
+  position: relative;
+}
+
+.account-menu-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 12px 4px 4px;
+  border: 1px solid var(--home-border);
+  border-radius: 999px;
+  background: var(--home-surface);
+  color: var(--home-ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.account-menu-toggle:hover,
+.account-menu-toggle[aria-expanded="true"] {
+  border-color: var(--home-green);
+}
+
+.account-avatar {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--home-green), var(--home-green-dark));
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.account-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-menu-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 50;
+  min-width: 220px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  border: 1px solid var(--home-border);
+  border-radius: 10px;
+  background: var(--home-surface);
+  box-shadow: 0 12px 28px rgba(10, 69, 58, 0.16);
+}
+
+.account-menu-list a {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 6px;
+  color: var(--home-ink);
+  text-decoration: none;
+}
+
+.account-menu-list a:hover,
+.account-menu-list a:focus-visible {
+  background: var(--home-gold-light);
+  color: var(--home-green-dark);
+}
+
+.account-menu-identity {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--home-border);
+}
+
+.account-menu-identity small {
+  color: var(--home-ink);
+  opacity: 0.7;
+  overflow-wrap: anywhere;
+}
+
 .social-links {
   display: flex;
   align-items: center;
@@ -1713,6 +1807,14 @@ textarea:focus-visible {
 
   .site-header-actions {
     gap: 6px;
+  }
+
+  .account-name {
+    display: none;
+  }
+
+  .account-menu-toggle {
+    padding: 4px;
   }
 
   .language-slot select {
