@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
+from apps.accounts.models import User
+
 from .models import (
+    Member,
     MembershipDocument,
     MembershipPlan,
     MembershipRequest,
@@ -119,3 +122,118 @@ class RecordPaymentSerializer(serializers.Serializer):
 
 class RejectSerializer(serializers.Serializer):
     reason = serializers.CharField(max_length=2000)
+
+
+# ---- Member register (ILMDAS-32) ----
+
+
+def mask_email(email: str) -> str:
+    """Mask a member's email for list views, e.g. ``j***e@example.org``."""
+    if not email or "@" not in email:
+        return ""
+    local, _, domain = email.partition("@")
+    if len(local) <= 1:
+        masked = "*"
+    elif len(local) <= 2:
+        masked = f"{local[0]}*"
+    else:
+        masked = f"{local[0]}{'*' * (len(local) - 2)}{local[-1]}"
+    return f"{masked}@{domain}"
+
+
+def mask_phone(phone: str) -> str:
+    """Mask a member's phone number, keeping only the last four characters."""
+    value = phone.strip()
+    if not value:
+        return ""
+    if len(value) <= 4:
+        return "*" * len(value)
+    return f"{'*' * (len(value) - 4)}{value[-4:]}"
+
+
+class MemberSerializer(serializers.ModelSerializer):
+    """Create, update and read a member. Identifiers are server-owned and read-only."""
+
+    category = serializers.SlugRelatedField(
+        slug_field="slug", queryset=MembershipPlan.objects.all()
+    )
+    category_name = serializers.CharField(source="category.name", read_only=True)
+    user = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.all(), required=False, allow_null=True
+    )
+    member_number = serializers.CharField(read_only=True)
+    digital_id = serializers.CharField(read_only=True)
+    # Staff confirm a duplicate warning to write the record anyway.
+    confirm_duplicate = serializers.BooleanField(required=False, default=False, write_only=True)
+
+    class Meta:
+        model = Member
+        fields = [
+            "id",
+            "member_number",
+            "digital_id",
+            "first_name",
+            "last_name",
+            "email",
+            "phone",
+            "category",
+            "category_name",
+            "status",
+            "user",
+            "created_by",
+            "created_at",
+            "updated_at",
+            "confirm_duplicate",
+        ]
+        read_only_fields = [
+            "id",
+            "member_number",
+            "digital_id",
+            "created_by",
+            "created_at",
+            "updated_at",
+        ]
+
+    def validate_user(self, user):
+        if user is None:
+            return user
+        existing = Member.objects.filter(user=user)
+        if self.instance is not None:
+            existing = existing.exclude(pk=self.instance.pk)
+        if existing.exists():
+            raise serializers.ValidationError("This account is already linked to a member.")
+        return user
+
+
+class MemberListSerializer(serializers.ModelSerializer):
+    """A member in the staff register. Contact details are masked in list views."""
+
+    category = serializers.CharField(source="category.slug", read_only=True)
+    category_name = serializers.CharField(source="category.name", read_only=True)
+    user = serializers.PrimaryKeyRelatedField(read_only=True)
+    email = serializers.SerializerMethodField()
+    phone = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Member
+        fields = [
+            "id",
+            "member_number",
+            "digital_id",
+            "first_name",
+            "last_name",
+            "email",
+            "phone",
+            "category",
+            "category_name",
+            "status",
+            "user",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_email(self, obj: Member) -> str:
+        return mask_email(obj.email)
+
+    def get_phone(self, obj: Member) -> str:
+        return mask_phone(obj.phone)

@@ -40,6 +40,25 @@ The links point at `FRONTEND_BASE_URL`: `/accept-invite?uid=…&token=…` and `
 
 Membership plans are also the member categories (ILMDAS-33). Plan prices are [TBC] in the SRS (ILMDAS-117).
 
+## Member register (librarian, manager, system administrator)
+
+A member record is separate from a user account. Most members are registered by staff
+without an account; `user` is only set when the member needs to sign in. The server
+generates `member_number` (for example `MBR-2026-000042`) and `digital_id` (for
+example `DIG-…`); both are stable and cannot be changed through the API.
+
+| Method and path | Body | Notes |
+|---|---|---|
+| `GET membership/manage/members/` | | The register, newest first. `email` and `phone` are masked in this list. |
+| `GET membership/manage/members/{id}/` | | Full member details, including the unmasked contact fields. |
+| `POST membership/manage/members/` | `first_name`, `last_name`, `email`, `phone`, `category` (plan slug), `status` (`active`, `suspended` or `inactive`) | `201`. Creates the member and generates the identifiers. `user` may also be supplied to link an account. |
+| `PUT`, `PATCH membership/manage/members/{id}/` | Any of the profile fields above | Updates the profile. The member number and digital ID are read-only and never change. |
+| `GET membership/manage/members/duplicate/?first_name=&last_name=&email=&phone=` | | Returns `{"duplicate": true\|false}`. It never returns the matching member's details. The name must match plus at least one contact field. |
+
+Registration and update return `409` when the identity details may match an existing
+member. Resolve the warning by correcting the details, or send `confirm_duplicate: true`
+to write the record anyway. Every registration and update is audited.
+
 ## Membership requests
 
 | Method and path | Who | Notes |
@@ -70,6 +89,7 @@ Run `python manage.py expire_memberships` daily, for example from cron. It ends 
 | Accounts | `account.staff.created`, `account.invite.accepted`, `account.registered`, `account.email_verified` |
 | Roles | `role.assigned` (from staff registration and from approval) |
 | Plans | `membership.plan.created`, `membership.plan.updated`, `membership.plan.retired` |
+| Members | `member.registered`, `member.updated` (identifiers only; names and contact details are not recorded) |
 | Requests | `membership.requested`, `membership.document_uploaded`, `membership.payment_recorded`, `membership.approved`, `membership.rejected` |
 | Expiry | `membership.expired` |
 
