@@ -131,8 +131,9 @@ def complete_password_reset(token_id: int, new_password: str) -> User | None:
 def send_password_reset_email(user: User, raw_token: str) -> NotificationMessage:
     """Hand the reset message to the notification boundary.
 
-    Delivery is recorded by the boundary. The API response stays generic even when
-    delivery fails, so an attacker cannot learn whether the address exists.
+    Delivery is recorded by the boundary. Outside development the API response stays
+    generic even when delivery fails, so an attacker cannot learn whether the address
+    exists. Development can opt into account-existence disclosure for debugging.
     """
 
     reset_url = build_password_reset_url(user, raw_token)

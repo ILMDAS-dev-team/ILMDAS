@@ -37,9 +37,6 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Local development notification outbox (contains one-time reset links)
-backend/var/outbox/
-
 # Local backups
 /backups/
 .andromity/

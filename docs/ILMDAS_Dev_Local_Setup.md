@@ -112,10 +112,43 @@ The staff IIIF page is http://localhost:3010/staff/status. With an empty
 `frontend/.env` is optional. Set `NEXT_PUBLIC_API_URL=http://localhost:8010` if the
 API is not on that address. The client sends `X-Correlation-ID` on every request.
 
-For local password-reset testing, the dev stack writes reset messages to
-`backend/var/outbox/` (owner-only `.eml` files) instead of sending email. Open the
-newest file to find the reset link. This provider is development-only and is ignored
-outside development.
+Password-reset delivery uses SMTP. The compose file defaults to Gmail:
+
+```dotenv
+EMAIL_HOST=smtp.gmail.com
+EMAIL_PORT=587
+EMAIL_HOST_USER=gosagobena1@gmail.com
+DEFAULT_FROM_EMAIL=gosagobena1@gmail.com
+EMAIL_USE_TLS=true
+```
+
+Create a repository-root `.env` from `.env.example` (the file is gitignored) and
+add a Google App Password:
+
+```dotenv
+EMAIL_HOST_PASSWORD=your-google-app-password
+```
+
+For Gmail, enable 2-Step Verification and create a Google App Password. Do not use
+your normal Gmail password. Then restart the backend:
+
+```powershell
+docker compose -f docker-compose.dev.yml up -d --force-recreate backend
+```
+
+`FRONTEND_BASE_URL` is the address written into the email link. Keep
+`http://localhost:3010` only when you open the link on the same machine. If you open
+the email on a phone, use a LAN or deployed URL that the phone can reach.
+
+### Account-existence disclosure
+
+Development compose sets `PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS=true`. The reset API
+then returns `account_exists` and `delivery`, and the form shows whether the address
+matched an active account and whether SMTP sent the message. This is deliberately
+off by default outside development because it enables account enumeration.
+
+WhatsApp delivery is not enabled. It requires a WhatsApp Business / Twilio/Meta API
+account, a verified sender, and a phone number stored on the user.
 
 ## Daily routine
 

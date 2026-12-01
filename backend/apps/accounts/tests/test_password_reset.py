@@ -80,6 +80,21 @@ def test_known_and_unknown_addresses_return_the_same_response(api_client, user, 
 
 
 @pytest.mark.django_db
+def test_development_can_reveal_whether_an_active_account_exists(api_client, user, settings):
+    settings.NOTIFICATION_EMAIL_PROVIDER = "apps.notifications.testing.RecordingProvider"
+    settings.PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS = True
+
+    known = _request_reset(api_client)
+    unknown = _request_reset(api_client, "nobody@example.org")
+
+    assert known.data["account_exists"] is True
+    assert known.data["delivery"] == NotificationStatus.SENT.value
+    assert unknown.data["account_exists"] is False
+    assert "delivery" not in unknown.data
+    assert known.data["detail"] == unknown.data["detail"] == GENERIC_RESET_RESPONSE
+
+
+@pytest.mark.django_db
 def test_reset_request_stores_only_a_hash_and_sends_the_link(api_client, user, settings):
     settings.NOTIFICATION_EMAIL_PROVIDER = "apps.notifications.testing.RecordingProvider"
 

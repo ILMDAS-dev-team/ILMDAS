@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from contextlib import contextmanager, suppress
 
+from django.conf import settings
 from django.contrib.auth import (
     authenticate,
     get_user_model,
@@ -585,11 +586,21 @@ GENERIC_RESET_RESPONSE = "If an account exists for that address, a reset link ha
 INVALID_RESET_LINK = "This reset link is invalid or has expired. Request a new one."
 
 
+def _password_reset_response(*, account_exists: bool, delivery: str | None = None) -> Response:
+    """Keep the response enumeration-safe unless development explicitly opts in."""
+    payload: dict[str, object] = {"detail": GENERIC_RESET_RESPONSE}
+    if settings.PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS:
+        payload["account_exists"] = account_exists
+        if delivery is not None:
+            payload["delivery"] = delivery
+    return Response(payload)
+
+
 # Password reset views (ILMDAS-30 / FR-SEC-002, FR-SEC-004)
 
 
 class PasswordResetRequestView(APIView):
-    """Start a reset without revealing whether the address has an account."""
+    """Start a reset; development may optionally reveal whether an active account exists."""
 
     permission_classes = [AllowAny]
     throttle_classes = [PasswordResetRateThrottle]
@@ -615,7 +626,7 @@ class PasswordResetRequestView(APIView):
                 request=request,
                 outcome=AuditOutcome.FAILURE,
             )
-            return Response({"detail": GENERIC_RESET_RESPONSE})
+            return _password_reset_response(account_exists=False)
 
         _token, raw_token = issue_password_reset_token(user)
         message = send_password_reset_email(user, raw_token)
@@ -636,7 +647,10 @@ class PasswordResetRequestView(APIView):
                 else AuditOutcome.FAILURE
             ),
         )
-        return Response({"detail": GENERIC_RESET_RESPONSE})
+        return _password_reset_response(
+            account_exists=True,
+            delivery=message.status.value,
+        )
 
 
 class PasswordResetConfirmView(APIView):

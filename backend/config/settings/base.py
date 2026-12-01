@@ -198,5 +198,30 @@ CSRF_TRUSTED_ORIGINS = list(CORS_ALLOWED_ORIGINS)
 # Password reset (ILMDAS-30)
 FRONTEND_BASE_URL = os.environ.get("FRONTEND_BASE_URL", "http://localhost:3010")
 PASSWORD_RESET_TOKEN_TTL_SECONDS = int(os.environ.get("PASSWORD_RESET_TOKEN_TTL_SECONDS", "1800"))
-NOTIFICATION_EMAIL_PROVIDER = os.environ.get("NOTIFICATION_EMAIL_PROVIDER", "")
-NOTIFICATION_EMAIL_OUTBOX_DIR = os.environ.get("NOTIFICATION_EMAIL_OUTBOX_DIR", "")
+PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS = os.environ.get(
+    "PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS", "false"
+).strip().lower() in ("true", "1", "yes")
+NOTIFICATION_EMAIL_PROVIDER = os.environ.get(
+    "NOTIFICATION_EMAIL_PROVIDER", "apps.notifications.providers.SmtpEmailProvider"
+)
+
+# SMTP delivery. Keep credentials in the environment, never in the repository.
+# The development compose file supplies the Gmail host/user and expects the App
+# Password to be set in the repository-root .env file.
+EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "true").strip().lower() in (
+    "true",
+    "1",
+    "yes",
+)
+EMAIL_USE_SSL = os.environ.get("EMAIL_USE_SSL", "false").strip().lower() in (
+    "true",
+    "1",
+    "yes",
+)
+EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", "10"))
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER or "noreply@localhost")

@@ -65,7 +65,7 @@ async function postJson(path: string, body: unknown): Promise<void> {
   }
 }
 
-/** Ask for a reset link. The response is the same for known and unknown addresses. */
+/** Ask for a reset link. Production stays generic; development may reveal existence. */
 export async function requestPasswordReset(email: string): Promise<void> {
   await postJson("/api/v1/auth/password-reset/", { email: email.trim() })
 }

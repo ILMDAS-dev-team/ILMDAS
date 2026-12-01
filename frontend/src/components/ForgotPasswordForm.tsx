@@ -5,9 +5,18 @@ import { apiFetch, csrfHeader, ensureCsrfCookie } from "@/lib/api"
 import Link from "next/link"
 
 const GENERIC_RESET_RESPONSE = "If an account exists for that address, a reset link has been sent."
+const NO_ACCOUNT_RESPONSE = "No ILMDAS account uses that email address."
+const DELIVERY_FAILED_RESPONSE =
+  "An account exists, but the reset email could not be sent. Check the SMTP settings."
+const RESET_SENT_RESPONSE = "A reset link has been sent to that email address."
 
 type FieldErrors = {
   email?: string
+}
+
+type ResetRequestResult = {
+  account_exists?: boolean
+  delivery?: string
 }
 
 // Figma: "Forgot-password panel" — public layout, enumeration-safe.
@@ -59,7 +68,21 @@ export function ForgotPasswordForm() {
         setMessage("We could not start the reset. Try again.")
         return
       }
-      setMessage(GENERIC_RESET_RESPONSE)
+
+      let result: ResetRequestResult = {}
+      try {
+        result = (await response.json()) as ResetRequestResult
+      } catch {
+        // Older responses may not expose account details.
+      }
+
+      if (result.account_exists === false) {
+        setMessage(NO_ACCOUNT_RESPONSE)
+      } else if (result.account_exists === true) {
+        setMessage(result.delivery === "sent" ? RESET_SENT_RESPONSE : DELIVERY_FAILED_RESPONSE)
+      } else {
+        setMessage(GENERIC_RESET_RESPONSE)
+      }
       setEmail("")
     } catch {
       setMessage("We could not start the reset. Try again.")
@@ -73,7 +96,7 @@ export function ForgotPasswordForm() {
       <h1>Reset your password</h1>
       <p className="account-note">
         Enter the email address on your ILMDAS account. We will send a time-limited, single-use
-        reset link. If no account matches, you still see this same message.
+        reset link.
       </p>
 
       <form className="account-form" onSubmit={onSubmit} noValidate>

@@ -1,8 +1,8 @@
 """Delivery through the notification boundary.
 
-Every attempt is recorded, including the failure when no provider has been approved.
+Every attempt is recorded, including the failure when no provider is configured.
 The caller gets the record so it can audit delivery separately from the user-facing
-response (which must stay enumeration-safe).
+response (which stays enumeration-safe outside development).
 
 The message ``body`` is never stored or logged: it can contain a one-time reset secret.
 """

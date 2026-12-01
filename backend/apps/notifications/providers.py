@@ -1,18 +1,16 @@
 """Provider boundary for outbound notifications.
 
-No email or SMS provider is approved by default. A deployment opts in by setting
-``NOTIFICATION_EMAIL_PROVIDER`` to the dotted path of a class (or callable) with a
-``send(recipient=…, subject=…, body=…)`` method.
+Email is delivered through SMTP by default. A deployment can override
+``NOTIFICATION_EMAIL_PROVIDER`` with the dotted path of another class (or callable)
+that has a ``send(recipient=…, subject=…, body=…)`` method.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Protocol
-from uuid import uuid4
 
 from django.conf import settings
-from django.utils import timezone
+from django.core.mail import send_mail
 from django.utils.module_loading import import_string
 
 
@@ -22,34 +20,32 @@ class EmailProvider(Protocol):
     def send(self, *, recipient: str, subject: str, body: str) -> None: ...
 
 
-class FileOutboxEmailProvider:
-    """Development-only provider that writes messages to a private local outbox.
-
-    The file can contain a one-time reset link, so it is never logged and is created
-    with owner-only permissions. Do not enable this provider outside development.
-    """
+class SmtpEmailProvider:
+    """Send email through the SMTP settings configured for this deployment."""
 
     def send(self, *, recipient: str, subject: str, body: str) -> None:
-        if getattr(settings, "ENVIRONMENT", "development") != "development":
-            raise RuntimeError("FileOutboxEmailProvider is only available in development.")
+        host = getattr(settings, "EMAIL_HOST", "")
+        from_email = getattr(settings, "DEFAULT_FROM_EMAIL", "")
+        if not host:
+            raise RuntimeError("EMAIL_HOST is not configured.")
+        if not from_email:
+            raise RuntimeError("DEFAULT_FROM_EMAIL is not configured.")
+        if getattr(settings, "EMAIL_HOST_USER", "") and not getattr(
+            settings, "EMAIL_HOST_PASSWORD", ""
+        ):
+            raise RuntimeError("EMAIL_HOST_PASSWORD is not configured.")
 
-        outbox_value = getattr(settings, "NOTIFICATION_EMAIL_OUTBOX_DIR", "")
-        if not outbox_value:
-            raise RuntimeError("NOTIFICATION_EMAIL_OUTBOX_DIR is not configured.")
-
-        outbox = Path(outbox_value)
-        outbox.mkdir(mode=0o700, parents=True, exist_ok=True)
-        filename = f"{timezone.now():%Y%m%d%H%M%S%f}-{uuid4().hex}.eml"
-        message_file = outbox / filename
-        message_file.write_text(
-            f"To: {recipient}\nSubject: {subject}\n\n{body}",
-            encoding="utf-8",
+        send_mail(
+            subject,
+            body,
+            from_email,
+            [recipient],
+            fail_silently=False,
         )
-        message_file.chmod(0o600)
 
 
 def get_email_provider() -> EmailProvider | None:
-    """Return the configured provider, or None when none has been approved."""
+    """Return the configured provider, or None when delivery is disabled."""
     path = getattr(settings, "NOTIFICATION_EMAIL_PROVIDER", "")
     if not path:
         return None

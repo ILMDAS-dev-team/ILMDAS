@@ -53,6 +53,66 @@ test("sends the address and shows a generic confirmation", async () => {
   expect(screen.queryByRole("alert")).not.toBeInTheDocument()
 })
 
+test("shows when no active account uses the address", async () => {
+  mockApiFetch.mockResolvedValue({
+    response: {
+      ok: true,
+      status: 200,
+      json: async () => ({ account_exists: false }),
+    },
+  })
+  render(<ForgotPasswordForm />)
+
+  fireEvent.change(screen.getByLabelText("Email address"), {
+    target: { value: "unknown@example.org" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "Send reset link" }))
+
+  expect(await screen.findByText("No ILMDAS account uses that email address.")).toBeInTheDocument()
+})
+
+test("shows when the account exists but SMTP delivery failed", async () => {
+  mockApiFetch.mockResolvedValue({
+    response: {
+      ok: true,
+      status: 200,
+      json: async () => ({ account_exists: true, delivery: "failed" }),
+    },
+  })
+  render(<ForgotPasswordForm />)
+
+  fireEvent.change(screen.getByLabelText("Email address"), {
+    target: { value: "chaltu@example.org" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "Send reset link" }))
+
+  expect(
+    await screen.findByText(
+      "An account exists, but the reset email could not be sent. Check the SMTP settings."
+    )
+  ).toBeInTheDocument()
+})
+
+test("confirms delivery when the account exists and SMTP sent the message", async () => {
+  mockApiFetch.mockResolvedValue({
+    response: {
+      ok: true,
+      status: 200,
+      json: async () => ({ account_exists: true, delivery: "sent" }),
+    },
+  })
+  render(<ForgotPasswordForm />)
+
+  fireEvent.change(screen.getByLabelText("Email address"), {
+    target: { value: "chaltu@example.org" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "Send reset link" }))
+
+  expect(
+    await screen.findByText("A reset link has been sent to that email address.")
+  ).toBeInTheDocument()
+})
+
 test("shows a server field error inline", async () => {
   mockApiFetch.mockResolvedValue({
     response: {
