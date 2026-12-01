@@ -251,4 +251,34 @@ class User(AbstractUser):
                 UserRole.objects.get_or_create(user=self, role=guest)
 
 
+class PasswordResetToken(models.Model):
+    """A single-use password-reset secret (FR-SEC-002).
+
+    Only the SHA-256 digest is stored, so a database read cannot recover a usable
+    link. Expiry is checked when the token is redeemed.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="password_reset_tokens",
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    used_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["user", "used_at", "expires_at"],
+                name="accounts_pa_user_id_3d587d_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"reset token for {self.user} (used={self.used_at is not None})"
+
+
 UserAccount = User

@@ -1,0 +1,97 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { ForgotPasswordForm } from "@/components/ForgotPasswordForm"
+
+jest.mock("@/lib/api", () => ({
+  ...jest.requireActual("@/lib/api"),
+  ensureCsrfCookie: jest.fn(),
+  apiFetch: jest.fn(),
+  csrfHeader: jest.fn(),
+}))
+
+import { apiFetch, csrfHeader, ensureCsrfCookie } from "@/lib/api"
+
+const mockApiFetch = apiFetch as jest.Mock
+const mockEnsureCsrfCookie = ensureCsrfCookie as jest.Mock
+const mockCsrfHeader = csrfHeader as jest.Mock
+
+beforeEach(() => {
+  mockApiFetch.mockReset()
+  mockEnsureCsrfCookie.mockReset()
+  mockCsrfHeader.mockReset()
+  mockEnsureCsrfCookie.mockResolvedValue("csrf-token")
+  mockCsrfHeader.mockReturnValue({ "X-CSRFToken": "csrf-token" })
+})
+
+test("asks for an email before calling the API", async () => {
+  render(<ForgotPasswordForm />)
+
+  fireEvent.click(screen.getByRole("button", { name: "Send reset link" }))
+
+  expect(await screen.findByText("Enter your email address.")).toBeInTheDocument()
+  expect(mockApiFetch).not.toHaveBeenCalled()
+})
+
+test("sends the address and shows a generic confirmation", async () => {
+  mockApiFetch.mockResolvedValue({ response: { ok: true, status: 200 } })
+  render(<ForgotPasswordForm />)
+
+  fireEvent.change(screen.getByLabelText("Email address"), {
+    target: { value: "chaltu@example.org" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "Send reset link" }))
+
+  expect(await screen.findByText(/If an account exists for that address/)).toBeInTheDocument()
+  expect(mockApiFetch).toHaveBeenCalledWith("/api/v1/auth/password-reset/", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRFToken": "csrf-token",
+    },
+    body: JSON.stringify({ email: "chaltu@example.org" }),
+  })
+  expect(screen.queryByText("chaltu@example.org")).not.toBeInTheDocument()
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+})
+
+test("shows a server field error inline", async () => {
+  mockApiFetch.mockResolvedValue({
+    response: {
+      ok: false,
+      status: 400,
+      json: async () => ({
+        code: "validation_error",
+        errors: { email: ["Enter a valid email address."] },
+      }),
+    },
+  })
+  render(<ForgotPasswordForm />)
+
+  fireEvent.change(screen.getByLabelText("Email address"), {
+    target: { value: "chaltu@example.org" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "Send reset link" }))
+
+  expect(await screen.findByText("Enter a valid email address.")).toBeInTheDocument()
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+})
+
+test("disables the button while the request is in flight", async () => {
+  let resolveRequest: (value: unknown) => void = () => undefined
+  mockApiFetch.mockReturnValue(
+    new Promise((resolve) => {
+      resolveRequest = resolve
+    })
+  )
+  render(<ForgotPasswordForm />)
+
+  fireEvent.change(screen.getByLabelText("Email address"), {
+    target: { value: "chaltu@example.org" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "Send reset link" }))
+
+  expect(screen.getByRole("button", { name: "Sending…" })).toBeDisabled()
+  resolveRequest({ response: { ok: true, status: 200 } })
+  await waitFor(() => {
+    expect(screen.getByText(/If an account exists for that address/)).toBeInTheDocument()
+  })
+})

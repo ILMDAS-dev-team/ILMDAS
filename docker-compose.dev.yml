@@ -21,6 +21,8 @@ x-backend-env: &backend-env
   CORS_ALLOWED_ORIGINS: http://localhost:3010,http://127.0.0.1:3010
   ELASTICSEARCH_URL: http://elasticsearch:9200
   ELASTICSEARCH_INDEX: ilmdas-catalogue
+  NOTIFICATION_EMAIL_PROVIDER: apps.notifications.providers.FileOutboxEmailProvider
+  NOTIFICATION_EMAIL_OUTBOX_DIR: /app/var/outbox
   S3_ENDPOINT_URL: http://minio:9000
   S3_ACCESS_KEY_ID: ilmdas # pragma: allowlist secret
   S3_SECRET_ACCESS_KEY: ilmdas-local-only # pragma: allowlist secret

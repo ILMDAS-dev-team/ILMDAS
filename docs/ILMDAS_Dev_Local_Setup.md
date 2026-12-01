@@ -112,6 +112,11 @@ The staff IIIF page is http://localhost:3010/staff/status. With an empty
 `frontend/.env` is optional. Set `NEXT_PUBLIC_API_URL=http://localhost:8010` if the
 API is not on that address. The client sends `X-Correlation-ID` on every request.
 
+For local password-reset testing, the dev stack writes reset messages to
+`backend/var/outbox/` (owner-only `.eml` files) instead of sending email. Open the
+newest file to find the reset link. This provider is development-only and is ignored
+outside development.
+
 ## Daily routine
 
 1. `docker compose -f docker-compose.dev.yml up -d --build` (or `make up`)

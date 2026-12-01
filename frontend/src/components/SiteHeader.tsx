@@ -25,6 +25,7 @@ const NAV_KEYS: Record<string, string> = {
 export function SiteHeader({ links }: { links: NavLink[] }) {
   const pathname = usePathname()
   const { t } = useLanguage()
+  const { user } = useAuth()
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
@@ -78,8 +79,7 @@ export function SiteHeader({ links }: { links: NavLink[] }) {
 
           <div className="site-header-actions">
             <LanguageSlot />
-            <AccountSlot />
-          </div>
+            <AccountSlot />          </div>
         </div>
       </header>
     </>

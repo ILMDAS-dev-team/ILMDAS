@@ -1,8 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import { SiteHeader } from "@/components/SiteHeader"
 import { LanguageProvider } from "@/context/LanguageContext"
+import { useAuth } from "@/context/AuthContext"
 
 jest.mock("next/navigation", () => ({ usePathname: jest.fn() }))
+jest.mock("@/context/AuthContext", () => ({ useAuth: jest.fn() }))
+
+const mockUseAuth = useAuth as jest.Mock
 
 type MockAuth = { user: unknown; loading: boolean; isStaff: () => boolean }
 let mockAuth: MockAuth = { user: null, loading: false, isStaff: () => false }
@@ -32,17 +36,72 @@ const links = [
   { href: "/about", label: "About", translationKey: "nav.about" },
 ]
 
-function renderHeader(pathname: string) {
+type AuthState = {
+  user: {
+    id: number
+    username: string
+    email: string
+    roles: { code: string; name: string }[]
+  } | null
+  loading: boolean
+  hasRole: () => boolean
+  isSystemAdministrator: () => boolean
+  isStaff: () => boolean
+  refetch: () => Promise<void>
+}
+
+const signedOut: AuthState = {
+  user: null,
+  loading: false,
+  hasRole: () => false,
+  isSystemAdministrator: () => false,
+  isStaff: () => false,
+  refetch: async () => undefined,
+}
+
+const signedIn: AuthState = {
+  ...signedOut,
+  user: {
+    id: 1,
+    username: "chaltu",
+    email: "chaltu@example.org",
+    roles: [{ code: "member", name: "Member" }],
+  },
+}
+
+function renderHeader(pathname: string, auth = signedOut) {
   const { usePathname } = jest.requireMock("next/navigation") as {
     usePathname: jest.Mock
   }
   usePathname.mockReturnValue(pathname)
+  mockUseAuth.mockReturnValue(auth)
   return render(
     <LanguageProvider>
       <SiteHeader links={links} />
     </LanguageProvider>
   )
 }
+
+beforeEach(() => {
+  mockUseAuth.mockReturnValue(signedOut)
+})
+
+test("shows Sign in when signed out", () => {
+  renderHeader("/")
+
+  expect(screen.queryByRole("link", { name: "My account" })).not.toBeInTheDocument()
+  expect(screen.queryByRole("link", { name: "Sign out" })).not.toBeInTheDocument()
+  expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login")
+  expect(screen.getByText("IQQO Digital Library")).toBeInTheDocument()
+})
+
+test("shows My account and sign out only after login", () => {
+  renderHeader("/", signedIn)
+
+  expect(screen.getByRole("link", { name: "My account" })).toHaveAttribute("href", "/profile")
+  expect(screen.getByRole("link", { name: "Sign out" })).toHaveAttribute("href", "/logout")
+  expect(screen.queryByRole("link", { name: "Sign in" })).not.toBeInTheDocument()
+})
 
 test("shows public navigation and highlights the active page", () => {
   renderHeader("/opac")
@@ -62,7 +121,7 @@ test("highlights the catalogue link on the catalogue page", () => {
   renderHeader("/catalogue")
 
   expect(screen.getByRole("link", { name: "Catalogue" })).toHaveAttribute("aria-current", "page")
-  expect(screen.queryByRole("link", { name: "E-Book" })).not.toHaveAttribute("aria-current")
+  expect(screen.getByRole("link", { name: "E-Book" })).not.toHaveAttribute("aria-current")
 })
 
 test("language selection and mobile menu are keyboard accessible", () => {

@@ -134,10 +134,7 @@ export function LoginForm({ title, redirectTo }: LoginFormProps) {
             <input type="checkbox" disabled />
             Keep me signed in on this device
           </label>
-          {/* Password reset is out of scope for ILMDAS-27 */}
-          <a href="#" onClick={(e) => e.preventDefault()}>
-            Forgot password?
-          </a>
+          <Link href="/forgot-password">Forgot password?</Link>
         </div>
 
         <button type="submit" className="login-submit" disabled={loading} aria-busy={loading}>

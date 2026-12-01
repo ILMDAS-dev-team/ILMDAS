@@ -99,6 +99,7 @@ INSTALLED_APPS = [
     "apps.catalogue",
     "apps.circulation",
     "apps.archive",
+    "apps.notifications",
     "apps.publishing",
     "apps.payments",
     "apps.membership",
@@ -156,7 +157,8 @@ REST_FRAMEWORK = {
         "login": "5/minute",
         "upload": "20/minute",
         "registration": "10/hour",
-    },
+        "password_reset": "3/minute",
+        "password_reset_confirm": "3/minute",    },
 }
 
 # Registration and invite emails (ILMDAS-549). The provider is an open decision
@@ -192,3 +194,9 @@ CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = (*default_cors_headers, "x-correlation-id")
 # Django checks the Origin header of unsafe requests against this list.
 CSRF_TRUSTED_ORIGINS = list(CORS_ALLOWED_ORIGINS)
+
+# Password reset (ILMDAS-30)
+FRONTEND_BASE_URL = os.environ.get("FRONTEND_BASE_URL", "http://localhost:3010")
+PASSWORD_RESET_TOKEN_TTL_SECONDS = int(os.environ.get("PASSWORD_RESET_TOKEN_TTL_SECONDS", "1800"))
+NOTIFICATION_EMAIL_PROVIDER = os.environ.get("NOTIFICATION_EMAIL_PROVIDER", "")
+NOTIFICATION_EMAIL_OUTBOX_DIR = os.environ.get("NOTIFICATION_EMAIL_OUTBOX_DIR", "")
