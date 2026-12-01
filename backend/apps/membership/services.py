@@ -514,7 +514,7 @@ def update_member(
 ) -> Member:
     """Update a member's profile. The member number and digital ID never change."""
     with transaction.atomic():
-        locked = Member.objects.select_for_update().get(pk=member.pk)
+        locked = Member.objects.select_for_update().select_related("category").get(pk=member.pk)
         first_name = str(data.get("first_name", locked.first_name)).strip()
         last_name = str(data.get("last_name", locked.last_name)).strip()
         email = str(data.get("email", locked.email)).strip()

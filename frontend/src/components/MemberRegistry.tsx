@@ -1,6 +1,6 @@
 "use client"
 
-import { FormEvent, useCallback, useEffect, useState } from "react"
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react"
 import { ApiRequestError, errorFields, errorMessage, type FieldErrors } from "@/lib/apiErrors"
 import {
   checkDuplicateMember,
@@ -35,7 +35,7 @@ const EMPTY_DRAFT: Draft = {
 }
 
 const DUPLICATE_MESSAGE =
-  "A member with matching details may already exist. Confirm that this is a different person."
+  "A member with matching details may already exist. Confirm that this is a different person before saving."
 
 function toDraft(member: Member): Draft {
   return {
@@ -60,6 +60,14 @@ function toInput(draft: Draft, confirmDuplicate: boolean): MemberInput {
   }
 }
 
+function draftErrors(draft: Draft): FieldErrors {
+  const errors: FieldErrors = {}
+  if (!draft.first_name.trim()) errors.first_name = "Enter a first name."
+  if (!draft.last_name.trim()) errors.last_name = "Enter a last name."
+  if (!draft.category) errors.category = "Choose a category."
+  return errors
+}
+
 export function MemberRegistry() {
   const [members, setMembers] = useState<Member[] | null>(null)
   const [plans, setPlans] = useState<Plan[] | null>(null)
@@ -69,8 +77,24 @@ export function MemberRegistry() {
   const [error, setError] = useState<string | null>(null)
   const [duplicate, setDuplicate] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [checkingDuplicate, setCheckingDuplicate] = useState(false)
   const [loadingMember, setLoadingMember] = useState<number | null>(null)
   const [success, setSuccess] = useState<{ member: Member; updated: boolean } | null>(null)
+
+  // Active plans come from the public list. Members can still be on a plan that was
+  // retired later, so include any category already used by a member in the register.
+  const categoryOptions = useMemo(() => {
+    const options = new Map<string, string>()
+    for (const plan of plans ?? []) {
+      options.set(plan.slug, plan.name)
+    }
+    for (const member of members ?? []) {
+      if (!options.has(member.category)) {
+        options.set(member.category, member.category_name || member.category)
+      }
+    }
+    return Array.from(options, ([slug, name]) => ({ slug, name }))
+  }, [members, plans])
 
   const load = useCallback(async () => {
     setError(null)
@@ -123,10 +147,7 @@ export function MemberRegistry() {
     setFieldErrors({})
     setDuplicate(false)
 
-    const clientErrors: FieldErrors = {}
-    if (!draft.first_name.trim()) clientErrors.first_name = "Enter a first name."
-    if (!draft.last_name.trim()) clientErrors.last_name = "Enter a last name."
-    if (!draft.category) clientErrors.category = "Choose a category."
+    const clientErrors = draftErrors(draft)
     setFieldErrors(clientErrors)
     if (Object.keys(clientErrors).length > 0) return
 
@@ -140,13 +161,38 @@ export function MemberRegistry() {
       reset()
       await load()
     } catch (caught) {
-      if (caught instanceof ApiRequestError && caught.status === 409) {
-        setDuplicate(true)
-      }
       setFieldErrors(errorFields(caught))
-      setError(errorMessage(caught, "The member could not be saved."))
+      if (caught instanceof ApiRequestError && caught.status === 409) {
+        // The duplicate panel already explains the conflict. Repeating the same
+        // backend message in the generic error slot would show it twice.
+        setDuplicate(true)
+      } else {
+        setError(errorMessage(caught, "The member could not be saved."))
+      }
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function checkDuplicate() {
+    setError(null)
+    const clientErrors = draftErrors(draft)
+    setFieldErrors(clientErrors)
+    if (Object.keys(clientErrors).length > 0) return
+
+    setCheckingDuplicate(true)
+    try {
+      const result = await checkDuplicateMember({
+        first_name: draft.first_name,
+        last_name: draft.last_name,
+        email: draft.email,
+        phone: draft.phone,
+      })
+      setDuplicate(result.duplicate)
+    } catch (caught) {
+      setError(errorMessage(caught, "Could not check for duplicates."))
+    } finally {
+      setCheckingDuplicate(false)
     }
   }
 
@@ -205,7 +251,7 @@ export function MemberRegistry() {
                 <td>
                   {member.first_name} {member.last_name}
                 </td>
-                <td>{member.category}</td>
+                <td>{member.category_name || member.category}</td>
                 <td>{MEMBER_STATUS_LABELS[member.status]}</td>
                 <td>{member.email || "—"}</td>
                 <td>{member.phone || "—"}</td>
@@ -228,7 +274,7 @@ export function MemberRegistry() {
         <div role="alert">
           <p>{DUPLICATE_MESSAGE}</p>
           <button type="button" onClick={() => void submit(true)} disabled={saving}>
-            Register anyway
+            {editingId === null ? "Register anyway" : "Save anyway"}
           </button>{" "}
           <button type="button" onClick={() => setDuplicate(false)} disabled={saving}>
             Go back
@@ -255,9 +301,9 @@ export function MemberRegistry() {
             aria-invalid={fieldErrors.category ? true : undefined}
           >
             <option value="">Choose…</option>
-            {(plans ?? []).map((plan) => (
-              <option key={plan.slug} value={plan.slug}>
-                {plan.name}
+            {categoryOptions.map((option) => (
+              <option key={option.slug} value={option.slug}>
+                {option.name}
               </option>
             ))}
           </select>
@@ -291,19 +337,10 @@ export function MemberRegistry() {
         <p>
           <button
             type="button"
-            onClick={() =>
-              void checkDuplicateMember({
-                first_name: draft.first_name,
-                last_name: draft.last_name,
-                email: draft.email,
-                phone: draft.phone,
-              })
-                .then((result) => setDuplicate(result.duplicate))
-                .catch(() => undefined)
-            }
-            disabled={saving}
+            onClick={() => void checkDuplicate()}
+            disabled={saving || checkingDuplicate}
           >
-            Check for a duplicate
+            {checkingDuplicate ? "Checking…" : "Check for a duplicate"}
           </button>
         </p>
       )}

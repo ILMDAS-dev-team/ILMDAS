@@ -49,6 +49,7 @@ const member: Member = {
   email: "ch***e@example.org",
   phone: "*******3344",
   category: "standard",
+  category_name: "Standard",
   status: "active",
   user: null,
   created_at: "2026-11-30T09:00:00Z",
@@ -106,7 +107,12 @@ test("shows field-level validation for missing required fields", async () => {
 
 test("a duplicate warning requires confirmation before creating", async () => {
   ;(createMember as jest.Mock)
-    .mockRejectedValueOnce(new ApiRequestError("duplicate", 409))
+    .mockRejectedValueOnce(
+      new ApiRequestError(
+        "A member with matching details may already exist. Confirm that this is a different person before saving.",
+        409
+      )
+    )
     .mockResolvedValueOnce(member)
   render(<MemberRegistry />)
 
@@ -114,7 +120,8 @@ test("a duplicate warning requires confirmation before creating", async () => {
   fillRequired(form)
   fireEvent.click(within(form).getByRole("button", { name: "Register member" }))
 
-  expect(await screen.findByText(/matching details may already exist/)).toBeInTheDocument()
+  // The conflict is shown once, in the duplicate panel, not also as a generic error.
+  expect(await screen.findAllByText(/matching details may already exist/)).toHaveLength(1)
   fireEvent.click(screen.getByRole("button", { name: "Register anyway" }))
 
   await waitFor(() =>
@@ -161,19 +168,45 @@ test("editing loads the full record and saves without changing identifiers", asy
   expect(await screen.findByRole("status")).toHaveTextContent("Member updated.")
 })
 
-test("the member list shows masked contact details from the API", async () => {
+test("the member list shows masked contact details and the plan name", async () => {
   ;(fetchMembers as jest.Mock).mockResolvedValue([member])
   render(<MemberRegistry />)
 
   expect(await screen.findByText("MBR-2026-000001")).toBeInTheDocument()
+  expect(within(screen.getByRole("table")).getByText("Standard")).toBeInTheDocument()
   expect(screen.getByText("ch***e@example.org")).toBeInTheDocument()
   expect(screen.queryByText("chaltu@example.org")).toBeNull()
+})
+
+test("a duplicate warning while editing offers Save anyway", async () => {
+  ;(fetchMembers as jest.Mock).mockResolvedValue([member])
+  ;(fetchMember as jest.Mock).mockResolvedValue(fullMember)
+  ;(updateMember as jest.Mock)
+    .mockRejectedValueOnce(new ApiRequestError("duplicate", 409))
+    .mockResolvedValueOnce(fullMember)
+  render(<MemberRegistry />)
+
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+  const form = await screen.findByRole("form", { name: "Edit member" })
+  fireEvent.click(within(form).getByRole("button", { name: "Save member" }))
+
+  const confirm = await screen.findByRole("button", { name: "Save anyway" })
+  fireEvent.click(confirm)
+
+  await waitFor(() =>
+    expect(updateMember).toHaveBeenLastCalledWith(
+      7,
+      expect.objectContaining({ confirm_duplicate: true })
+    )
+  )
 })
 
 test("the duplicate check endpoint drives the warning", async () => {
   ;(checkDuplicateMember as jest.Mock).mockResolvedValue({ duplicate: true })
   render(<MemberRegistry />)
 
-  fireEvent.click(await screen.findByRole("button", { name: "Check for a duplicate" }))
+  const form = await screen.findByRole("form", { name: "New member" })
+  fillRequired(form)
+  fireEvent.click(screen.getByRole("button", { name: "Check for a duplicate" }))
   expect(await screen.findByText(/matching details may already exist/)).toBeInTheDocument()
 })

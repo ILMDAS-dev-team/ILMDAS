@@ -21,14 +21,8 @@ MEMBER_NUMBER_PREFIX = "MBR"
 # confirm before the record is written (the duplicate rule blocks by default).
 DUPLICATE_MEMBER_MESSAGE = (
     "A member with matching details may already exist. "
-    "Confirm that this is a different person to register them."
+    "Confirm that this is a different person before saving."
 )
-
-# Identity-matching fields for duplicate detection (ILMDAS-32). A candidate matches
-# when the full name matches and at least one of the contact fields matches. The
-# rule is deliberately conservative so staff are warned, not blocked, and no
-# existing member's details are revealed.
-DUPLICATE_MATCH_FIELDS = ("first_name", "last_name", "email", "phone")
 
 # Identity and supporting documents uploaded with a membership request.
 ALLOWED_DOCUMENT_TYPES = frozenset({"application/pdf", "image/jpeg", "image/png"})

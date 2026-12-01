@@ -30,6 +30,8 @@ export type Member = {
   phone: string
   /** Membership plan slug used as the member category. */
   category: string
+  /** Display name of the membership plan used as the member category. */
+  category_name: string
   status: MemberStatus
   user: number | null
   created_at: string

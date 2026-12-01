@@ -157,6 +157,7 @@ class MemberSerializer(serializers.ModelSerializer):
     category = serializers.SlugRelatedField(
         slug_field="slug", queryset=MembershipPlan.objects.all()
     )
+    category_name = serializers.CharField(source="category.name", read_only=True)
     user = serializers.PrimaryKeyRelatedField(
         queryset=User.objects.all(), required=False, allow_null=True
     )
@@ -176,6 +177,7 @@ class MemberSerializer(serializers.ModelSerializer):
             "email",
             "phone",
             "category",
+            "category_name",
             "status",
             "user",
             "created_by",
@@ -207,6 +209,7 @@ class MemberListSerializer(serializers.ModelSerializer):
     """A member in the staff register. Contact details are masked in list views."""
 
     category = serializers.CharField(source="category.slug", read_only=True)
+    category_name = serializers.CharField(source="category.name", read_only=True)
     user = serializers.PrimaryKeyRelatedField(read_only=True)
     email = serializers.SerializerMethodField()
     phone = serializers.SerializerMethodField()
@@ -222,6 +225,7 @@ class MemberListSerializer(serializers.ModelSerializer):
             "email",
             "phone",
             "category",
+            "category_name",
             "status",
             "user",
             "created_at",

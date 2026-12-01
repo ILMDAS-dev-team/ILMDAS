@@ -71,6 +71,8 @@ def test_librarian_registers_a_member_with_generated_identifiers(api_client, lib
     body = response.data
     assert body["member_number"].startswith("MBR-")
     assert body["digital_id"].startswith("DIG-")
+    assert body["category"] == "standard"
+    assert body["category_name"] == "Standard"
     assert body["status"] == MemberStatus.ACTIVE
 
     member = Member.objects.get()
@@ -297,6 +299,8 @@ def test_member_list_masks_contact_details(api_client, librarian, plan):
     response = api_client.get(MEMBERS_URL)
     assert response.status_code == 200
     item = response.data[0]
+    assert item["category"] == "standard"
+    assert item["category_name"] == "Standard"
     assert item["email"] != "chaltu@example.org"
     assert item["email"].endswith("@example.org")
     assert item["phone"].endswith("3344")
