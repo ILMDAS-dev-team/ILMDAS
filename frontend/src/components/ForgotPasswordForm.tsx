@@ -2,13 +2,8 @@
 
 import { FormEvent, useState } from "react"
 import { apiFetch, csrfHeader, ensureCsrfCookie } from "@/lib/api"
+import { useLanguage } from "@/context/LanguageContext"
 import Link from "next/link"
-
-const GENERIC_RESET_RESPONSE = "If an account exists for that address, a reset link has been sent."
-const NO_ACCOUNT_RESPONSE = "No ILMDAS account uses that email address."
-const DELIVERY_FAILED_RESPONSE =
-  "An account exists, but the reset email could not be sent. Check the email delivery settings."
-const RESET_SENT_RESPONSE = "A reset link has been sent to that email address."
 
 type FieldErrors = {
   email?: string
@@ -21,6 +16,7 @@ type ResetRequestResult = {
 
 // Figma: "Forgot-password panel" — public layout, enumeration-safe.
 export function ForgotPasswordForm() {
+  const { t } = useLanguage()
   const [email, setEmail] = useState("")
   const [loading, setLoading] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
@@ -33,7 +29,7 @@ export function ForgotPasswordForm() {
 
     const nextFieldErrors: FieldErrors = {}
     if (!email.trim()) {
-      nextFieldErrors.email = "Enter your email address."
+      nextFieldErrors.email = t("reset.error.emptyEmail")
     }
     setFieldErrors(nextFieldErrors)
     if (nextFieldErrors.email) {
@@ -65,7 +61,7 @@ export function ForgotPasswordForm() {
             // Ignore parse errors; fall through to generic message.
           }
         }
-        setMessage("We could not start the reset. Try again.")
+        setMessage(t("reset.error.generic"))
         return
       }
 
@@ -77,15 +73,21 @@ export function ForgotPasswordForm() {
       }
 
       if (result.account_exists === false) {
-        setMessage(NO_ACCOUNT_RESPONSE)
+        setMessage(t("reset.result.noAccount"))
       } else if (result.account_exists === true) {
-        setMessage(result.delivery === "sent" ? RESET_SENT_RESPONSE : DELIVERY_FAILED_RESPONSE)
+        if (result.delivery === "sent") {
+          setMessage(t("reset.result.sent"))
+        } else if (result.delivery === "pending") {
+          setMessage(t("reset.result.queued"))
+        } else {
+          setMessage(t("reset.result.deliveryFailed"))
+        }
       } else {
-        setMessage(GENERIC_RESET_RESPONSE)
+        setMessage(t("reset.result.generic"))
       }
       setEmail("")
     } catch {
-      setMessage("We could not start the reset. Try again.")
+      setMessage(t("reset.error.generic"))
     } finally {
       setLoading(false)
     }
@@ -93,21 +95,18 @@ export function ForgotPasswordForm() {
 
   return (
     <section className="account-panel">
-      <h1>Reset your password</h1>
-      <p className="account-note">
-        Enter the email address on your ILMDAS account. We will send a time-limited, single-use
-        reset link.
-      </p>
+      <h1>{t("reset.title")}</h1>
+      <p className="account-note">{t("reset.note")}</p>
 
       <form className="account-form" onSubmit={onSubmit} noValidate>
         <div className="account-field">
-          <label htmlFor="reset-email">Email address</label>
+          <label htmlFor="reset-email">{t("reset.emailLabel")}</label>
           <input
             id="reset-email"
             name="email"
             autoComplete="email"
             type="email"
-            placeholder="e.g. name@library.et"
+            placeholder={t("reset.emailPlaceholder")}
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             disabled={loading}
@@ -122,7 +121,7 @@ export function ForgotPasswordForm() {
         </div>
 
         <button type="submit" className="account-submit" disabled={loading} aria-busy={loading}>
-          {loading ? "Sending…" : "Send reset link"}
+          {loading ? t("reset.sending") : t("reset.submit")}
         </button>
       </form>
 
@@ -133,9 +132,9 @@ export function ForgotPasswordForm() {
       ) : null}
 
       <p className="account-link-button">
-        Already remember your password?{" "}
+        {t("reset.rememberPrompt")}{" "}
         <Link className="link-button" href="/login">
-          Sign in
+          {t("reset.signIn")}
         </Link>
       </p>
     </section>

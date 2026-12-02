@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { ForgotPasswordForm } from "@/components/ForgotPasswordForm"
+import { LanguageProvider } from "@/context/LanguageContext"
 
 jest.mock("@/lib/api", () => ({
   ...jest.requireActual("@/lib/api"),
@@ -14,6 +15,14 @@ const mockApiFetch = apiFetch as jest.Mock
 const mockEnsureCsrfCookie = ensureCsrfCookie as jest.Mock
 const mockCsrfHeader = csrfHeader as jest.Mock
 
+function renderForm() {
+  return render(
+    <LanguageProvider>
+      <ForgotPasswordForm />
+    </LanguageProvider>
+  )
+}
+
 beforeEach(() => {
   mockApiFetch.mockReset()
   mockEnsureCsrfCookie.mockReset()
@@ -23,7 +32,7 @@ beforeEach(() => {
 })
 
 test("asks for an email before calling the API", async () => {
-  render(<ForgotPasswordForm />)
+  renderForm()
 
   fireEvent.click(screen.getByRole("button", { name: "Send reset link" }))
 
@@ -33,7 +42,7 @@ test("asks for an email before calling the API", async () => {
 
 test("sends the address and shows a generic confirmation", async () => {
   mockApiFetch.mockResolvedValue({ response: { ok: true, status: 200 } })
-  render(<ForgotPasswordForm />)
+  renderForm()
 
   fireEvent.change(screen.getByLabelText("Email address"), {
     target: { value: "chaltu@example.org" },
@@ -61,7 +70,7 @@ test("shows when no active account uses the address", async () => {
       json: async () => ({ account_exists: false }),
     },
   })
-  render(<ForgotPasswordForm />)
+  renderForm()
 
   fireEvent.change(screen.getByLabelText("Email address"), {
     target: { value: "unknown@example.org" },
@@ -79,7 +88,7 @@ test("shows when the account exists but email delivery failed", async () => {
       json: async () => ({ account_exists: true, delivery: "failed" }),
     },
   })
-  render(<ForgotPasswordForm />)
+  renderForm()
 
   fireEvent.change(screen.getByLabelText("Email address"), {
     target: { value: "chaltu@example.org" },
@@ -101,7 +110,7 @@ test("confirms delivery when the account exists and email was sent", async () =>
       json: async () => ({ account_exists: true, delivery: "sent" }),
     },
   })
-  render(<ForgotPasswordForm />)
+  renderForm()
 
   fireEvent.change(screen.getByLabelText("Email address"), {
     target: { value: "chaltu@example.org" },
@@ -124,7 +133,7 @@ test("shows a server field error inline", async () => {
       }),
     },
   })
-  render(<ForgotPasswordForm />)
+  renderForm()
 
   fireEvent.change(screen.getByLabelText("Email address"), {
     target: { value: "chaltu@example.org" },
@@ -142,7 +151,7 @@ test("disables the button while the request is in flight", async () => {
       resolveRequest = resolve
     })
   )
-  render(<ForgotPasswordForm />)
+  renderForm()
 
   fireEvent.change(screen.getByLabelText("Email address"), {
     target: { value: "chaltu@example.org" },

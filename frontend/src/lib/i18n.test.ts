@@ -11,6 +11,9 @@ test("all ILMDAS languages have the core navigation labels", () => {
     expect(translate(language, "nav.catalogue")).not.toBe("nav.catalogue")
     expect(translate(language, "catalogue.searchLabel")).not.toBe("catalogue.searchLabel")
     expect(translate(language, "gallery.title")).not.toBe("gallery.title")
+    expect(translate(language, "reset.title")).not.toBe("reset.title")
+    expect(translate(language, "reset.emailLabel")).not.toBe("reset.emailLabel")
+    expect(translate(language, "reset.result.noAccount")).not.toBe("reset.result.noAccount")
   }
 })
 
