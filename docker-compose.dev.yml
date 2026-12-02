@@ -21,20 +21,20 @@ x-backend-env: &backend-env
   CORS_ALLOWED_ORIGINS: http://localhost:3010,http://127.0.0.1:3010
   ELASTICSEARCH_URL: http://elasticsearch:9200
   ELASTICSEARCH_INDEX: ilmdas-catalogue
-  # Email delivery. Local testing defaults to Gmail SMTP. To use Brevo
-  # (transactional API via django-anymail), set
-  # EMAIL_BACKEND=anymail.backends.brevo.EmailBackend and BREVO_API_KEY in the
-  # repository-root .env file. Never commit credentials.
+  # Email delivery. Local development captures mail in Mailpit (UI at
+  # http://localhost:8025) and needs no credentials or internet access. For
+  # staging/production, set EMAIL_BACKEND=anymail.backends.brevo.EmailBackend
+  # and BREVO_API_KEY in the repository-root .env file. Never commit credentials.
   NOTIFICATION_EMAIL_PROVIDER: ${NOTIFICATION_EMAIL_PROVIDER:-apps.notifications.providers.EmailBackendProvider}
   EMAIL_BACKEND: ${EMAIL_BACKEND:-django.core.mail.backends.smtp.EmailBackend}
-  EMAIL_HOST: ${EMAIL_HOST:-smtp.gmail.com}
-  EMAIL_PORT: ${EMAIL_PORT:-587}
-  EMAIL_HOST_USER: ${EMAIL_HOST_USER:-gosagobena1@gmail.com}
+  EMAIL_HOST: ${EMAIL_HOST:-mailpit}
+  EMAIL_PORT: ${EMAIL_PORT:-1025}
+  EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
   EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
-  EMAIL_USE_TLS: ${EMAIL_USE_TLS:-true}
+  EMAIL_USE_TLS: ${EMAIL_USE_TLS:-false}
   EMAIL_USE_SSL: ${EMAIL_USE_SSL:-false}
   EMAIL_TIMEOUT: ${EMAIL_TIMEOUT:-10}
-  DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-gosagobena1@gmail.com}
+  DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-noreply@ilmdas.local}
   BREVO_API_KEY: ${BREVO_API_KEY:-}
   FRONTEND_BASE_URL: ${FRONTEND_BASE_URL:-http://localhost:3010}
   # Off by default. Set to true in the local .env only while testing the reset form.
@@ -67,6 +67,17 @@ services:
         condition: service_started
       minio-init:
         condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+
+  # Local mail catcher: captures reset and test messages without sending them.
+  # Read them at http://localhost:8025. SMTP listens on mailpit:1025 inside the stack.
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
 
   postgres:
     image: postgres:16
