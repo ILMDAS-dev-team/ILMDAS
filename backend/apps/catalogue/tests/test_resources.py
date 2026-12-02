@@ -19,6 +19,7 @@ from apps.catalogue import services
 from apps.catalogue.models import Resource
 
 RESOURCES_URL = "/api/v1/catalogue/resources/"
+METADATA_URL = f"{RESOURCES_URL}metadata/"
 
 
 @pytest.fixture
@@ -32,9 +33,9 @@ def _payload(**overrides):
         "creator": "Chaltu Bekele",
         "resource_type": Resource.ResourceType.EBOOK,
         "publication_date": "2024-05-01",
-        "language": "en",
-        "ownership": "IQQO collection",
-        "category": "Water and sanitation",
+        "language": Resource.Language.ENGLISH,
+        "ownership": Resource.Ownership.LIBRARY,
+        "category": Resource.Category.SOCIAL_SCIENCES,
         "access_level": Resource.AccessLevel.PUBLIC,
     }
     data.update(overrides)
@@ -64,11 +65,20 @@ def test_librarian_creates_a_resource_with_a_generated_identifier(api_client, li
     assert body["title"] == "Rural water systems in Ethiopia"
     assert body["creator"] == "Chaltu Bekele"
     assert body["resource_type"] == "ebook"
+    assert body["resource_type_label"] == "E-book"
     assert body["publication_date"] == "2024-05-01"
     assert body["language"] == "en"
-    assert body["ownership"] == "IQQO collection"
-    assert body["category"] == "Water and sanitation"
+    assert body["language_label"] == "English"
+    assert body["ownership"] == "library"
+    assert body["ownership_label"] == "Library owned"
+    assert body["category"] == "social_sciences"
+    assert body["category_label"] == "Social sciences"
     assert body["access_level"] == "public"
+    assert body["access_level_label"] == "Public"
+    assert body["status"] == "draft"
+    assert body["status_label"] == "Draft"
+    assert body["published_at"] is None
+    assert body["created_by_name"] == "lib1"
 
     resource = Resource.objects.get()
     assert resource.identifier == body["identifier"]
@@ -82,7 +92,7 @@ def test_only_title_and_resource_type_are_required(api_client, librarian):
         api_client,
         librarian,
         creator="",
-        publication_date=None,
+        publication_date="",
         language="",
         ownership="",
         category="",
@@ -157,12 +167,25 @@ def test_identifier_collision_is_retried(api_client, librarian, monkeypatch):
         {"resource_type": "bogus"},
         {"access_level": "bogus"},
         {"publication_date": "not-a-date"},
+        {"publication_date": "2024-13"},
+        {"publication_date": "2024-02-30"},
+        {"language": "fr"},
+        {"ownership": "borrowed"},
+        {"category": "bogus"},
     ],
 )
 def test_required_and_invalid_fields_are_rejected(api_client, librarian, overrides):
     response = _create(api_client, librarian, **overrides)
     assert response.status_code == 400
     assert Resource.objects.count() == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("publication_date", ["2024", "2024-05", "2024-05-01", ""])
+def test_partial_publication_dates_are_accepted(api_client, librarian, publication_date):
+    response = _create(api_client, librarian, publication_date=publication_date)
+    assert response.status_code == 201
+    assert response.data["publication_date"] == publication_date
 
 
 # ---- Editing ----
@@ -178,6 +201,8 @@ def test_edit_changes_fields_but_keeps_the_identifier(api_client, librarian):
             "title": "Rural water systems in Ethiopia (2nd edition)",
             "creator": "Chaltu B. Bekele",
             "resource_type": Resource.ResourceType.JOURNAL,
+            "publication_date": "2024",
+            "language": Resource.Language.AMHARIC,
             "access_level": Resource.AccessLevel.MEMBER,
         },
         format="json",
@@ -186,6 +211,8 @@ def test_edit_changes_fields_but_keeps_the_identifier(api_client, librarian):
     assert response.data["identifier"] == created["identifier"]
     assert response.data["title"] == "Rural water systems in Ethiopia (2nd edition)"
     assert response.data["resource_type"] == "journal"
+    assert response.data["publication_date"] == "2024"
+    assert response.data["language_label"] == "Amharic"
     assert response.data["access_level"] == "member"
 
     stored = Resource.objects.get(pk=created["id"])
@@ -212,6 +239,88 @@ def test_model_refuses_to_change_the_identifier(librarian):
     resource.identifier = "RES-OTHER"
     with pytest.raises(ValidationError):
         resource.save()
+
+
+# ---- Publishing ----
+
+
+@pytest.mark.django_db
+def test_publish_marks_the_resource_published_without_changing_the_identifier(
+    api_client, librarian
+):
+    created = _create(api_client, librarian).data
+    api_client.force_authenticate(librarian)
+    response = api_client.post(f"{RESOURCES_URL}{created['id']}/publish/")
+
+    assert response.status_code == 200
+    assert response.data["identifier"] == created["identifier"]
+    assert response.data["status"] == "published"
+    assert response.data["status_label"] == "Published"
+    assert response.data["published_at"] is not None
+
+    stored = Resource.objects.get(pk=created["id"])
+    assert stored.status == Resource.ResourceStatus.PUBLISHED
+    assert stored.published_at is not None
+    assert _actions() == ["catalogue.resource.created", "catalogue.resource.published"]
+
+
+@pytest.mark.django_db
+def test_publishing_is_idempotent(api_client, librarian):
+    created = _create(api_client, librarian).data
+    api_client.force_authenticate(librarian)
+
+    first = api_client.post(f"{RESOURCES_URL}{created['id']}/publish/")
+    second = api_client.post(f"{RESOURCES_URL}{created['id']}/publish/")
+
+    assert first.status_code == second.status_code == 200
+    assert first.data["published_at"] == second.data["published_at"]
+    assert _actions() == ["catalogue.resource.created", "catalogue.resource.published"]
+
+
+@pytest.mark.django_db
+def test_editing_a_published_resource_keeps_it_published(api_client, librarian):
+    created = _create(api_client, librarian).data
+    api_client.force_authenticate(librarian)
+    api_client.post(f"{RESOURCES_URL}{created['id']}/publish/")
+
+    response = api_client.patch(
+        f"{RESOURCES_URL}{created['id']}/", {"title": "Updated title"}, format="json"
+    )
+    assert response.status_code == 200
+    assert response.data["status"] == "published"
+
+
+@pytest.mark.django_db
+def test_members_cannot_publish(api_client, librarian):
+    created = _create(api_client, librarian).data
+    api_client.force_authenticate(make_user("nosy", ROLE_MEMBER))
+    response = api_client.post(f"{RESOURCES_URL}{created['id']}/publish/")
+    assert response.status_code == 403
+    assert Resource.objects.get(pk=created["id"]).status == Resource.ResourceStatus.DRAFT
+
+
+# ---- Metadata ----
+
+
+@pytest.mark.django_db
+def test_metadata_exposes_the_form_vocabulary(api_client, librarian):
+    api_client.force_authenticate(librarian)
+    response = api_client.get(METADATA_URL)
+
+    assert response.status_code == 200
+    body = response.data
+    assert {"value": "ebook", "label": "E-book"} in body["resource_types"]
+    assert {"value": "public", "label": "Public"} in body["access_levels"]
+    assert {"value": "om", "label": "Afaan Oromoo"} in body["languages"]
+    assert {"value": "library", "label": "Library owned"} in body["ownerships"]
+    assert {"value": "history", "label": "History"} in body["categories"]
+    assert {"value": "draft", "label": "Draft"} in body["statuses"]
+
+
+@pytest.mark.django_db
+def test_members_cannot_read_metadata(api_client):
+    api_client.force_authenticate(make_user("nosy", ROLE_MEMBER))
+    assert api_client.get(METADATA_URL).status_code == 403
 
 
 # ---- Viewing ----

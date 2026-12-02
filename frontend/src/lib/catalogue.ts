@@ -50,6 +50,53 @@ export const ACCESS_LEVEL_LABELS: Record<AccessLevel, string> = {
 
 export const ACCESS_LEVELS = Object.keys(ACCESS_LEVEL_LABELS) as AccessLevel[]
 
+export type ResourceStatus = "draft" | "published"
+
+export type CatalogueOption = {
+  value: string
+  label: string
+}
+
+export type CatalogueMetadata = {
+  resource_types: CatalogueOption[]
+  access_levels: CatalogueOption[]
+  languages: CatalogueOption[]
+  ownerships: CatalogueOption[]
+  categories: CatalogueOption[]
+  statuses: CatalogueOption[]
+}
+
+function options(labels: Record<string, string>): CatalogueOption[] {
+  return Object.entries(labels).map(([value, label]) => ({ value, label }))
+}
+
+export const DEFAULT_METADATA: CatalogueMetadata = {
+  resource_types: options(RESOURCE_TYPE_LABELS),
+  access_levels: options(ACCESS_LEVEL_LABELS),
+  languages: [
+    { value: "om", label: "Afaan Oromoo" },
+    { value: "en", label: "English" },
+    { value: "am", label: "Amharic" },
+  ],
+  ownerships: [
+    { value: "library", label: "Library owned" },
+    { value: "external", label: "External" },
+  ],
+  categories: [
+    { value: "computer_science", label: "Computer science" },
+    { value: "history", label: "History" },
+    { value: "literature", label: "Literature" },
+    { value: "science", label: "Science" },
+    { value: "social_sciences", label: "Social sciences" },
+    { value: "reference", label: "Reference" },
+    { value: "other", label: "Other" },
+  ],
+  statuses: [
+    { value: "draft", label: "Draft" },
+    { value: "published", label: "Published" },
+  ],
+}
+
 export type Resource = {
   id: number
   identifier: string
@@ -57,13 +104,20 @@ export type Resource = {
   creator: string
   resource_type: ResourceType
   resource_type_label: string
-  publication_date: string | null
+  publication_date: string
   language: string
+  language_label: string
   ownership: string
+  ownership_label: string
   category: string
+  category_label: string
   access_level: AccessLevel
   access_level_label: string
+  status: ResourceStatus
+  status_label: string
+  published_at: string | null
   created_by: number | null
+  created_by_name: string | null
   created_at: string
   updated_at: string
 }
@@ -72,7 +126,7 @@ export type ResourceInput = {
   title: string
   creator: string
   resource_type: ResourceType
-  publication_date: string | null
+  publication_date: string
   language: string
   ownership: string
   category: string
@@ -87,6 +141,10 @@ export function fetchResource(id: number): Promise<Resource> {
   return getJson(`/api/v1/catalogue/resources/${id}/`, "Could not load this resource.")
 }
 
+export function fetchCatalogueMetadata(): Promise<CatalogueMetadata> {
+  return getJson("/api/v1/catalogue/resources/metadata/", "Could not load catalogue options.")
+}
+
 export function createResource(input: ResourceInput): Promise<Resource> {
   return sendJson("/api/v1/catalogue/resources/", input, "The resource could not be created.")
 }
@@ -97,5 +155,13 @@ export function updateResource(id: number, input: ResourceInput): Promise<Resour
     input,
     "The resource could not be updated.",
     "PATCH"
+  )
+}
+
+export function publishResource(id: number): Promise<Resource> {
+  return sendJson(
+    `/api/v1/catalogue/resources/${id}/publish/`,
+    undefined,
+    "The resource could not be published."
   )
 }

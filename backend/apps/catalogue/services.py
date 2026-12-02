@@ -9,6 +9,7 @@ import uuid
 from typing import Any
 
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 
 from apps.audit.models import record_audit_event
 from apps.core.exceptions import ServiceUnavailable
@@ -47,6 +48,7 @@ def _audit(action: str, actor: Any, resource: Resource, request: Any, **details:
             "identifier": resource.identifier,
             "resource_type": resource.resource_type,
             "access_level": resource.access_level,
+            "status": resource.status,
             **details,
         },
         request=request,
@@ -94,4 +96,18 @@ def update_resource(
         locked.save()
 
     _audit("catalogue.resource.updated", actor, locked, request, fields=changed)
+    return locked
+
+
+def publish_resource(resource: Resource, *, actor: Any, request: Any = None) -> Resource:
+    """Publish a draft resource. Publishing is idempotent and keeps the identifier."""
+    with transaction.atomic():
+        locked = Resource.objects.select_for_update().get(pk=resource.pk)
+        if locked.status == Resource.ResourceStatus.PUBLISHED:
+            return locked
+        locked.status = Resource.ResourceStatus.PUBLISHED
+        locked.published_at = timezone.now()
+        locked.save()
+
+    _audit("catalogue.resource.published", actor, locked, request)
     return locked
