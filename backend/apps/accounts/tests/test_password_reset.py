@@ -95,6 +95,18 @@ def test_development_can_reveal_whether_an_active_account_exists(api_client, use
 
 
 @pytest.mark.django_db
+def test_production_never_reveals_whether_an_account_exists(monkeypatch):
+    from importlib import reload
+
+    from config.settings import production
+
+    monkeypatch.setenv("PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS", "true")
+    reload(production)
+
+    assert production.PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS is False
+
+
+@pytest.mark.django_db
 def test_reset_request_stores_only_a_hash_and_sends_the_link(api_client, user, settings):
     settings.NOTIFICATION_EMAIL_PROVIDER = "apps.notifications.testing.RecordingProvider"
 

@@ -92,6 +92,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rest_framework",
     "corsheaders",
+    "anymail",
     "apps.accounts",
     "apps.audit",
     "apps.core",
@@ -202,12 +203,13 @@ PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS = os.environ.get(
     "PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS", "false"
 ).strip().lower() in ("true", "1", "yes")
 NOTIFICATION_EMAIL_PROVIDER = os.environ.get(
-    "NOTIFICATION_EMAIL_PROVIDER", "apps.notifications.providers.SmtpEmailProvider"
+    "NOTIFICATION_EMAIL_PROVIDER", "apps.notifications.providers.EmailBackendProvider"
 )
 
-# SMTP delivery. Keep credentials in the environment, never in the repository.
-# The development compose file supplies the Gmail host/user and expects the App
-# Password to be set in the repository-root .env file.
+# Email delivery. Local testing uses SMTP; staging and production use a transactional
+# API through django-anymail. To switch to Brevo, set
+# EMAIL_BACKEND=anymail.backends.brevo.EmailBackend and provide BREVO_API_KEY.
+# Credentials stay in the environment, never in the repository.
 EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
@@ -225,3 +227,10 @@ EMAIL_USE_SSL = os.environ.get("EMAIL_USE_SSL", "false").strip().lower() in (
 )
 EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", "10"))
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER or "noreply@localhost")
+
+# django-anymail reads its provider credentials from ANYMAIL. Only the Brevo backend is
+# enabled here. The sender must be a verified Brevo sender or domain.
+BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "")
+ANYMAIL = {
+    "BREVO_API_KEY": BREVO_API_KEY,
+}

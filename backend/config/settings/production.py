@@ -18,6 +18,10 @@ ENVIRONMENT = "production"
 # Real email delivery in production: SMTP unless EMAIL_BACKEND names another provider.
 EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND") or "django.core.mail.backends.smtp.EmailBackend"
 
+# Account enumeration must never be exposed in production, whatever the environment
+# variable says. The flag exists only for local password-reset testing.
+PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS = False
+
 # SEC-05: HTTPS and cookie hardening
 SECURE_SSL_REDIRECT = True
 SECURE_HSTS_SECONDS = 31536000
