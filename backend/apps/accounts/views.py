@@ -582,6 +582,7 @@ class ResendVerificationView(AnonymousCsrfMixin, APIView):
             {"detail": "If a pending account uses this email, a new link has been sent."}
         )
 
+
 GENERIC_RESET_RESPONSE = "If an account exists for that address, a reset link has been sent."
 INVALID_RESET_LINK = "This reset link is invalid or has expired. Request a new one."
 

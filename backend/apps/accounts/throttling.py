@@ -16,6 +16,7 @@ class RegistrationRateThrottle(AnonRateThrottle):
 
     scope = "registration"
 
+
 class PasswordResetRateThrottle(AnonRateThrottle):
     scope = "password_reset"
 

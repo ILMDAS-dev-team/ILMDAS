@@ -159,7 +159,8 @@ REST_FRAMEWORK = {
         "upload": "20/minute",
         "registration": "10/hour",
         "password_reset": "3/minute",
-        "password_reset_confirm": "3/minute",    },
+        "password_reset_confirm": "3/minute",
+    },
 }
 
 # Registration and invite emails (ILMDAS-549). The provider is an open decision

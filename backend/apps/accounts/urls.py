@@ -7,18 +7,14 @@ from .views import (
     CsrfCookieView,
     LoginView,
     LogoutView,
+    PasswordChangeView,
+    PasswordResetConfirmView,
+    PasswordResetRequestView,
     RegisterView,
     ResendVerificationView,
     SessionView,
     VerifyEmailView,
-
-    CsrfCookieView,
-    LoginView,
-    LogoutView,
-    PasswordChangeView,
-    PasswordResetConfirmView,
-    PasswordResetRequestView,
-    SessionView,)
+)
 
 urlpatterns = [
     path("csrf/", CsrfCookieView.as_view(), name="auth-csrf"),
@@ -33,7 +29,6 @@ urlpatterns = [
         name="auth-verify-email-resend",
     ),
     path("invite/accept/", AcceptInviteView.as_view(), name="auth-invite-accept"),
-
     path(
         "password-reset/",
         PasswordResetRequestView.as_view(),
@@ -48,4 +43,5 @@ urlpatterns = [
         "password/change/",
         PasswordChangeView.as_view(),
         name="auth-password-change",
-    ),]
+    ),
+]

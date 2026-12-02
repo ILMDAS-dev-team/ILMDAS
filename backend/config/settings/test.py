@@ -43,6 +43,7 @@ REST_FRAMEWORK = {
         "upload": "1000/minute",
         "registration": "1000/minute",
         "password_reset": "1000/minute",
-        "password_reset_confirm": "1000/minute",    },
+        "password_reset_confirm": "1000/minute",
+    },
 }
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
