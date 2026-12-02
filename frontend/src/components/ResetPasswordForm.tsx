@@ -1,7 +1,8 @@
 "use client"
 
-import { FormEvent, useState } from "react"
+import { FormEvent, useEffect, useState } from "react"
 import Link from "next/link"
+import { useLanguage } from "@/context/LanguageContext"
 import { PasswordResetError, confirmPasswordReset } from "@/lib/passwordReset"
 
 type FieldErrors = {
@@ -13,17 +14,27 @@ type FieldErrors = {
 
 // Figma: "Reset-password panel" — public layout, shown after clicking a reset link.
 export function ResetPasswordForm({ uid, token }: { uid?: string | null; token?: string | null }) {
+  const { t } = useLanguage()
   const [newPassword, setNewPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
   const [loading, setLoading] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [message, setMessage] = useState<string | null>(null)
+  const [success, setSuccess] = useState(false)
 
   const incomplete = !uid || !token
+
+  useEffect(() => {
+    // Keep the one-time token out of the address bar and browser history.
+    if ((uid || token) && typeof window !== "undefined") {
+      window.history.replaceState({}, "", window.location.pathname)
+    }
+  }, [uid, token])
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setMessage(null)
+    setSuccess(false)
     setFieldErrors({})
 
     if (incomplete) {
@@ -32,13 +43,13 @@ export function ResetPasswordForm({ uid, token }: { uid?: string | null; token?:
 
     const nextFieldErrors: FieldErrors = {}
     if (!newPassword) {
-      nextFieldErrors.new_password = "Enter a new password."
+      nextFieldErrors.new_password = t("resetConfirm.error.newPasswordRequired")
     }
     if (!confirmPassword) {
-      nextFieldErrors.confirm_password = "Confirm your new password."
+      nextFieldErrors.confirm_password = t("resetConfirm.error.confirmRequired")
     }
     if (newPassword && confirmPassword && newPassword !== confirmPassword) {
-      nextFieldErrors.confirm_password = "The two passwords do not match."
+      nextFieldErrors.confirm_password = t("resetConfirm.error.mismatch")
     }
     setFieldErrors(nextFieldErrors)
     if (nextFieldErrors.new_password || nextFieldErrors.confirm_password) {
@@ -48,7 +59,8 @@ export function ResetPasswordForm({ uid, token }: { uid?: string | null; token?:
     setLoading(true)
     try {
       await confirmPasswordReset(uid, token, newPassword)
-      setMessage("Your password has been changed")
+      setSuccess(true)
+      setMessage(t("resetConfirm.successBody"))
       setNewPassword("")
       setConfirmPassword("")
     } catch (error) {
@@ -61,10 +73,10 @@ export function ResetPasswordForm({ uid, token }: { uid?: string | null; token?:
           setFieldErrors({ new_password: error.fieldErrors.new_password })
           return
         }
-        setMessage(error.message || "We could not reset the password. Try again.")
+        setMessage(error.message || t("resetConfirm.error.generic"))
         return
       }
-      setMessage("We could not reset the password. Try again.")
+      setMessage(t("resetConfirm.error.generic"))
     } finally {
       setLoading(false)
     }
@@ -72,26 +84,24 @@ export function ResetPasswordForm({ uid, token }: { uid?: string | null; token?:
 
   return (
     <section className="account-panel">
-      <h1>Choose a new password</h1>
+      <h1>{t("resetConfirm.title")}</h1>
 
       {incomplete ? (
         <>
-          <p className="account-note">This reset link is incomplete</p>
+          <p className="account-note">{t("resetConfirm.incompleteTitle")}</p>
           <p className="account-link-button">
             <Link className="link-button" href="/forgot-password">
-              Request a new link
+              {t("resetConfirm.requestNew")}
             </Link>
           </p>
         </>
       ) : (
         <>
-          <p className="account-note">
-            Use at least 12 characters. The link is time-limited and works once.
-          </p>
+          <p className="account-note">{t("resetConfirm.note")}</p>
 
           <form className="account-form" onSubmit={onSubmit} noValidate>
             <div className="account-field">
-              <label htmlFor="reset-new-password">New password</label>
+              <label htmlFor="reset-new-password">{t("resetConfirm.newPasswordLabel")}</label>
               <input
                 id="reset-new-password"
                 name="new_password"
@@ -111,7 +121,9 @@ export function ResetPasswordForm({ uid, token }: { uid?: string | null; token?:
             </div>
 
             <div className="account-field">
-              <label htmlFor="reset-confirm-password">Confirm new password</label>
+              <label htmlFor="reset-confirm-password">
+                {t("resetConfirm.confirmPasswordLabel")}
+              </label>
               <input
                 id="reset-confirm-password"
                 name="confirm_password"
@@ -138,7 +150,7 @@ export function ResetPasswordForm({ uid, token }: { uid?: string | null; token?:
               disabled={loading || incomplete}
               aria-busy={loading}
             >
-              {loading ? "Saving…" : "Set new password"}
+              {loading ? t("resetConfirm.saving") : t("resetConfirm.submit")}
             </button>
           </form>
 
@@ -147,22 +159,28 @@ export function ResetPasswordForm({ uid, token }: { uid?: string | null; token?:
               <p className="account-error">{fieldErrors.token}</p>
               <p className="account-link-button">
                 <Link className="link-button" href="/forgot-password">
-                  Request a new link
+                  {t("resetConfirm.requestNew")}
                 </Link>
               </p>
             </div>
           ) : null}
 
           {message ? (
-            <p className="account-success" role="status">
-              <strong>Password updated</strong> {message}
-            </p>
+            success ? (
+              <p className="account-success" role="status">
+                <strong>{t("resetConfirm.successTitle")}</strong> {message}
+              </p>
+            ) : (
+              <p className="account-error" role="alert">
+                {message}
+              </p>
+            )
           ) : null}
 
           <p className="account-link-button">
-            Remembered your password?{" "}
+            {t("resetConfirm.rememberPrompt")}{" "}
             <Link className="link-button" href="/login">
-              Sign in
+              {t("resetConfirm.signIn")}
             </Link>
           </p>
         </>

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { ResetPasswordForm } from "@/components/ResetPasswordForm"
+import { LanguageProvider } from "@/context/LanguageContext"
 import { PasswordResetError } from "@/lib/passwordReset"
 
 jest.mock("@/lib/passwordReset", () => ({
@@ -14,6 +15,14 @@ const NEW_PASSWORD = "Gadaa-Archive-2026!" // pragma: allowlist secret
 
 beforeEach(() => confirmReset.mockReset())
 
+function renderForm(props: { uid?: string; token?: string } = {}) {
+  return render(
+    <LanguageProvider>
+      <ResetPasswordForm {...props} />
+    </LanguageProvider>
+  )
+}
+
 function fill(password = NEW_PASSWORD, confirmation = NEW_PASSWORD) {
   fireEvent.change(screen.getByLabelText("New password"), { target: { value: password } })
   fireEvent.change(screen.getByLabelText("Confirm new password"), {
@@ -22,7 +31,7 @@ function fill(password = NEW_PASSWORD, confirmation = NEW_PASSWORD) {
 }
 
 test("explains an incomplete link without calling the API", () => {
-  render(<ResetPasswordForm />)
+  renderForm()
 
   expect(screen.getByText("This reset link is incomplete")).toBeInTheDocument()
   expect(screen.getByRole("link", { name: "Request a new link" })).toHaveAttribute(
@@ -33,7 +42,7 @@ test("explains an incomplete link without calling the API", () => {
 })
 
 test("does not submit when the passwords do not match", async () => {
-  render(<ResetPasswordForm uid="uid-value" token="token-value" />)
+  renderForm({ uid: "uid-value", token: "token-value" })
 
   fill(NEW_PASSWORD, "different-password")
   fireEvent.click(screen.getByRole("button", { name: "Set new password" }))
@@ -44,7 +53,7 @@ test("does not submit when the passwords do not match", async () => {
 
 test("submits the token and confirms without echoing the password", async () => {
   confirmReset.mockResolvedValue(undefined)
-  render(<ResetPasswordForm uid="uid-value" token="token-value" />)
+  renderForm({ uid: "uid-value", token: "token-value" })
 
   fill()
   fireEvent.click(screen.getByRole("button", { name: "Set new password" }))
@@ -62,7 +71,7 @@ test("shows an expired-link error with a way to request another", async () => {
       token: "This reset link is invalid or has expired.",
     })
   )
-  render(<ResetPasswordForm uid="uid-value" token="token-value" />)
+  renderForm({ uid: "uid-value", token: "token-value" })
 
   fill()
   fireEvent.click(screen.getByRole("button", { name: "Set new password" }))
@@ -74,6 +83,15 @@ test("shows an expired-link error with a way to request another", async () => {
   )
 })
 
+test("removes the reset token from the address bar", () => {
+  window.history.replaceState({}, "", "/reset-password?uid=uid-value&token=token-value")
+
+  renderForm({ uid: "uid-value", token: "token-value" })
+
+  expect(window.location.pathname).toBe("/reset-password")
+  expect(window.location.search).toBe("")
+})
+
 test("disables the button while saving", async () => {
   let resolveRequest: (value: unknown) => void = () => undefined
   confirmReset.mockReturnValue(
@@ -81,7 +99,7 @@ test("disables the button while saving", async () => {
       resolveRequest = resolve
     })
   )
-  render(<ResetPasswordForm uid="uid-value" token="token-value" />)
+  renderForm({ uid: "uid-value", token: "token-value" })
 
   fill()
   fireEvent.click(screen.getByRole("button", { name: "Set new password" }))

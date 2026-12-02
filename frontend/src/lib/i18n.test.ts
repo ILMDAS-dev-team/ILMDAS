@@ -16,6 +16,22 @@ const RESET_KEYS = [
   "reset.result.deliveryFailed",
   "reset.result.sent",
   "reset.result.queued",
+  "resetConfirm.title",
+  "resetConfirm.note",
+  "resetConfirm.incompleteTitle",
+  "resetConfirm.requestNew",
+  "resetConfirm.newPasswordLabel",
+  "resetConfirm.confirmPasswordLabel",
+  "resetConfirm.submit",
+  "resetConfirm.saving",
+  "resetConfirm.successTitle",
+  "resetConfirm.successBody",
+  "resetConfirm.error.newPasswordRequired",
+  "resetConfirm.error.confirmRequired",
+  "resetConfirm.error.mismatch",
+  "resetConfirm.error.generic",
+  "resetConfirm.rememberPrompt",
+  "resetConfirm.signIn",
 ]
 
 test("all ILMDAS languages have the core navigation labels", () => {
