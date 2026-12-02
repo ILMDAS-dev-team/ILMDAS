@@ -34,8 +34,7 @@ webhook signature before any state change, and keep the payload out of logs.
 
 ## Work item: SMS notification delivery
 
-**ID (local backlog):** ILMDAS-SMS-001 — file as a GitHub issue when repository
-write credentials are available.
+**ID (local backlog):** ILMDAS-SMS-001 — tracked as GitHub issue #22.
 
 **Why:** FR-CIR-011 requires SMS as well as email. Anymail covers email only, so
 Brevo's SMS API needs a separate integration.
