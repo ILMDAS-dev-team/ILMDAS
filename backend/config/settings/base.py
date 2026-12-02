@@ -199,9 +199,11 @@ CSRF_TRUSTED_ORIGINS = list(CORS_ALLOWED_ORIGINS)
 # Password reset (ILMDAS-30)
 FRONTEND_BASE_URL = os.environ.get("FRONTEND_BASE_URL", "http://localhost:3010")
 PASSWORD_RESET_TOKEN_TTL_SECONDS = int(os.environ.get("PASSWORD_RESET_TOKEN_TTL_SECONDS", "1800"))
-PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS = os.environ.get(
-    "PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS", "false"
-).strip().lower() in ("true", "1", "yes")
+# Off everywhere. Only the development settings module reads the environment variable.
+PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS = False
+# Production dispatches reset email in a background thread so response time does not
+# reveal whether the account exists. Local development and tests stay synchronous.
+NOTIFICATION_EMAIL_BACKGROUND = False
 NOTIFICATION_EMAIL_PROVIDER = os.environ.get(
     "NOTIFICATION_EMAIL_PROVIDER", "apps.notifications.providers.EmailBackendProvider"
 )

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
 from apps.notifications.models import NotificationChannel, NotificationMessage, NotificationStatus
 from apps.notifications.services import send_email
@@ -203,3 +206,35 @@ def test_brevo_provider_rejects_a_different_backend(settings):
 
     assert message.status == NotificationStatus.FAILED
     assert message.error == "RuntimeError"
+
+
+@pytest.mark.django_db
+def test_background_email_delivery_returns_pending_then_calls_provider(settings, monkeypatch):
+    delivered = threading.Event()
+
+    class SlowProvider:
+        def __init__(self):
+            self.messages: list[dict[str, str]] = []
+
+        def send(self, *, recipient, subject, body):
+            time.sleep(0.2)
+            self.messages.append({"recipient": recipient, "subject": subject, "body": body})
+            delivered.set()
+
+    provider = SlowProvider()
+    monkeypatch.setattr("apps.notifications.services.get_email_provider", lambda: provider)
+    # The worker's database update is covered by the synchronous tests; this test
+    # focuses on dispatch, which happens before the request would return.
+    monkeypatch.setattr(NotificationMessage, "mark_sent", lambda self: None)
+
+    message = send_email(
+        template="accounts.password_reset",
+        recipient="chaltu@example.org",
+        subject="Reset your ILMDAS password",
+        body="use-this-link-once",
+        background=True,
+    )
+
+    assert message.status == NotificationStatus.PENDING
+    assert delivered.wait(timeout=2)
+    assert provider.messages[0]["recipient"] == "chaltu@example.org"

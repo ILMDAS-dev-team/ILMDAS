@@ -128,7 +128,9 @@ def complete_password_reset(token_id: int, new_password: str) -> User | None:
         return user
 
 
-def send_password_reset_email(user: User, raw_token: str) -> NotificationMessage:
+def send_password_reset_email(
+    user: User, raw_token: str, *, background: bool = False
+) -> NotificationMessage:
     """Hand the reset message to the notification boundary.
 
     Delivery is recorded by the boundary. Outside development the API response stays
@@ -152,4 +154,5 @@ def send_password_reset_email(user: User, raw_token: str) -> NotificationMessage
         recipient=user.email,
         subject=subject,
         body=body,
+        background=background,
     )

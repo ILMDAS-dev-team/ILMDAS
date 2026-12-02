@@ -10,11 +10,64 @@ The message ``body`` is never stored or logged: it can contain a one-time reset 
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
+
+from django.db import close_old_connections
 
 from .models import NotificationChannel, NotificationMessage, NotificationStatus
 from .providers import get_email_provider
 
 logger = logging.getLogger("ilmdas.notifications")
+
+# Password-reset requests offload delivery here so an existing address does not take
+# measurably longer than a missing one. A durable queue is the next step at higher
+# volume; the delivery record still makes every attempt auditable.
+_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ilmdas-notify")
+
+
+def _deliver(
+    message: NotificationMessage,
+    *,
+    recipient: str,
+    subject: str,
+    body: str,
+) -> None:
+    provider = get_email_provider()
+    if provider is None:
+        message.mark_failed("No approved notification provider is configured.")
+        logger.warning(
+            "notification_not_sent template=%s message_id=%s reason=no_provider",
+            message.template,
+            message.pk,
+        )
+        return
+
+    try:
+        provider.send(recipient=recipient, subject=subject, body=body)
+    except Exception as exc:  # noqa: BLE001 - the boundary records any provider failure
+        message.mark_failed(exc.__class__.__name__)
+        logger.warning(
+            "notification_not_sent template=%s message_id=%s reason=provider_error",
+            message.template,
+            message.pk,
+        )
+        return
+
+    message.mark_sent()
+
+
+def _deliver_in_worker(
+    message: NotificationMessage,
+    *,
+    recipient: str,
+    subject: str,
+    body: str,
+) -> None:
+    close_old_connections()
+    try:
+        _deliver(message, recipient=recipient, subject=subject, body=body)
+    finally:
+        close_old_connections()
 
 
 def send_email(
@@ -23,38 +76,29 @@ def send_email(
     recipient: str,
     subject: str,
     body: str,
+    background: bool = False,
 ) -> NotificationMessage:
     """Send an email, or record why it could not be sent.
 
-    ``body`` is never stored or logged: it can contain a one-time secret.
+    ``body`` is never stored or logged: it can contain a one-time secret. With
+    ``background=True`` the record is returned as ``pending`` and a worker updates it.
     """
     message = NotificationMessage.objects.create(
         channel=NotificationChannel.EMAIL,
         template=template,
         recipient=recipient,
-        status=NotificationStatus.FAILED,
+        status=NotificationStatus.PENDING if background else NotificationStatus.FAILED,
     )
 
-    provider = get_email_provider()
-    if provider is None:
-        message.mark_failed("No approved notification provider is configured.")
-        logger.warning(
-            "notification_not_sent template=%s message_id=%s reason=no_provider",
-            template,
-            message.pk,
+    if background:
+        _executor.submit(
+            _deliver_in_worker,
+            message,
+            recipient=recipient,
+            subject=subject,
+            body=body,
         )
         return message
 
-    try:
-        provider.send(recipient=recipient, subject=subject, body=body)
-    except Exception as exc:  # noqa: BLE001 - the boundary records any provider failure
-        message.mark_failed(exc.__class__.__name__)
-        logger.warning(
-            "notification_not_sent template=%s message_id=%s reason=provider_error",
-            template,
-            message.pk,
-        )
-        return message
-
-    message.mark_sent()
+    _deliver(message, recipient=recipient, subject=subject, body=body)
     return message

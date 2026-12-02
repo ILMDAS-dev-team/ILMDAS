@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-
 from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F403
@@ -21,6 +19,10 @@ EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND") or "django.core.mail.backends.sm
 # Account enumeration must never be exposed in production, whatever the environment
 # variable says. The flag exists only for local password-reset testing.
 PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS = False
+
+# Reset email leaves the request in a worker thread, so a known address does not take
+# measurably longer than an unknown one.
+NOTIFICATION_EMAIL_BACKGROUND = True
 
 # SEC-05: HTTPS and cookie hardening
 SECURE_SSL_REDIRECT = True

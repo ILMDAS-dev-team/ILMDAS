@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+import threading
+import time
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -104,6 +106,37 @@ def test_production_never_reveals_whether_an_account_exists(monkeypatch):
     reload(production)
 
     assert production.PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS is False
+
+
+@pytest.mark.django_db
+def test_known_and_unknown_addresses_take_similar_time(api_client, user, settings, monkeypatch):
+    settings.NOTIFICATION_EMAIL_BACKGROUND = True
+    settings.PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS = False
+    delivered = threading.Event()
+
+    class EventProvider:
+        def send(self, *, recipient: str, subject: str, body: str) -> None:
+            time.sleep(0.6)
+            delivered.set()
+
+    monkeypatch.setattr(
+        "apps.notifications.services.get_email_provider",
+        lambda: EventProvider(),
+    )
+    monkeypatch.setattr(NotificationMessage, "mark_sent", lambda self: None)
+
+    start = time.monotonic()
+    known = _request_reset(api_client)
+    known_elapsed = time.monotonic() - start
+
+    start = time.monotonic()
+    unknown = _request_reset(api_client, "nobody@example.org")
+    unknown_elapsed = time.monotonic() - start
+
+    assert known.data == unknown.data == {"detail": GENERIC_RESET_RESPONSE}
+    # A synchronous send would make the known path roughly 0.6s slower.
+    assert abs(known_elapsed - unknown_elapsed) < 0.4
+    assert delivered.wait(timeout=2)
 
 
 @pytest.mark.django_db

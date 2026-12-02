@@ -26,6 +26,7 @@ S3_BUCKET_NAME = os.environ.get("TEST_S3_BUCKET_NAME", "")
 ELASTICSEARCH_URL = os.environ.get("TEST_ELASTICSEARCH_URL", "")
 # Do not inherit live dev email/debug settings from the container environment.
 NOTIFICATION_EMAIL_PROVIDER = ""
+NOTIFICATION_EMAIL_BACKGROUND = False
 EMAIL_HOST = ""
 EMAIL_HOST_USER = ""
 EMAIL_HOST_PASSWORD = ""

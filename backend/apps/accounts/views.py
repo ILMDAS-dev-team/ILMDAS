@@ -629,11 +629,13 @@ class PasswordResetRequestView(APIView):
             return _password_reset_response(account_exists=False)
 
         _token, raw_token = issue_password_reset_token(user)
-        message = send_password_reset_email(user, raw_token)
-        if message.status != NotificationStatus.SENT:
+        background = getattr(settings, "NOTIFICATION_EMAIL_BACKGROUND", False)
+        message = send_password_reset_email(user, raw_token, background=background)
+        if not background and message.status != NotificationStatus.SENT:
             # Nothing reached the user, so the link must not stay redeemable.
             invalidate_password_reset_tokens(user)
 
+        delivered = message.status in (NotificationStatus.SENT, NotificationStatus.PENDING)
         record_audit_event(
             action="auth.password_reset.requested",
             actor=user,
@@ -641,11 +643,7 @@ class PasswordResetRequestView(APIView):
             object_id=str(user.id),
             details={"account_found": True, "delivery": message.status},
             request=request,
-            outcome=(
-                AuditOutcome.SUCCESS
-                if message.status == NotificationStatus.SENT
-                else AuditOutcome.FAILURE
-            ),
+            outcome=(AuditOutcome.SUCCESS if delivered else AuditOutcome.FAILURE),
         )
         return _password_reset_response(
             account_exists=True,
