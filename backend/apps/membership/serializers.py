@@ -5,6 +5,7 @@ from __future__ import annotations
 from rest_framework import serializers
 
 from apps.accounts.models import User
+from apps.accounts.serializers import ContactVisibilitySerializerMixin
 
 from .models import (
     Member,
@@ -84,7 +85,12 @@ class MembershipRequestSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class RequestApplicantSerializer(serializers.Serializer):
+class RequestApplicantSerializer(ContactVisibilitySerializerMixin, serializers.Serializer):
+    """The applicant on a staff request. Contact fields are masked for roles that
+    are not authorized to see them (ILMDAS-36)."""
+
+    contact_fields = ("email", "first_name", "last_name")
+
     id = serializers.IntegerField()
     username = serializers.CharField()
     email = serializers.EmailField()

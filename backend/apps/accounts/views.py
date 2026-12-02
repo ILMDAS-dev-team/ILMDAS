@@ -19,7 +19,7 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 
-from apps.accounts.constants import ROLE_SYSTEM_ADMINISTRATOR
+from apps.accounts.constants import ROLE_MEMBER, ROLE_SYSTEM_ADMINISTRATOR
 from apps.accounts.emails import send_email_verification, send_staff_invite
 from apps.accounts.models import Role, UserAccountStatus, UserRole
 from apps.accounts.permissions import HasRole
@@ -29,6 +29,7 @@ from apps.accounts.serializers import (
     AccountLinkSerializer,
     AssignRoleSerializer,
     LoginSerializer,
+    MemberDetailSerializer,
     RegistrationSerializer,
     ResendVerificationSerializer,
     RoleSerializer,
@@ -75,7 +76,7 @@ class UserListView(APIView):
 
     def get(self, request):
         users = User.objects.all().order_by("username")
-        serializer = UserSummarySerializer(users, many=True)
+        serializer = UserSummarySerializer(users, many=True, context={"request": request})
         return Response(serializer.data)
 
 
@@ -85,7 +86,46 @@ class CurrentUserRolesView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        serializer = UserSummarySerializer(request.user)
+        serializer = UserSummarySerializer(request.user, context={"request": request})
+        return Response(serializer.data)
+
+
+class MemberListView(APIView):
+    """Member directory (ILMDAS-36).
+
+    Any authenticated caller may list members. Contact fields are shown in full
+    only to authorized staff (librarian, administrator); every other caller sees
+    masked values. The list never includes contact fields for public callers,
+    because the endpoint requires authentication.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        members = (
+            User.objects.filter(user_roles__role__code=ROLE_MEMBER)
+            .distinct()
+            .prefetch_related("user_roles__role")
+            .order_by("username")
+        )
+        serializer = UserSummarySerializer(members, many=True, context={"request": request})
+        return Response(serializer.data)
+
+
+class MemberDetailView(APIView):
+    """A member's profile (ILMDAS-36).
+
+    The member sees their own full contact details, authorized staff see full
+    details, and every other authenticated caller sees masked values. Ownership is
+    taken from the authenticated account, so changing the id in the URL cannot
+    reveal another member's full contact information.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, user_id: int):
+        member = get_object_or_404(User, pk=user_id)
+        serializer = MemberDetailSerializer(member, context={"request": request})
         return Response(serializer.data)
 
 
@@ -250,7 +290,7 @@ class LoginView(APIView):
             object_id=str(user.id),
             request=request,
         )
-        data = UserProfileSerializer(user).data
+        data = UserProfileSerializer(user, context={"request": request}).data
         data["authenticated"] = True
         return Response(data)
 
@@ -274,7 +314,7 @@ class SessionView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        data = UserProfileSerializer(request.user).data
+        data = UserProfileSerializer(request.user, context={"request": request}).data
         data["authenticated"] = True
         return Response(data)
 
@@ -386,7 +426,7 @@ class StaffAccountCreateView(APIView):
                 )
         email_sent = _send_account_email(send_staff_invite, user, request, "account.invite")
 
-        body = UserSummarySerializer(user).data
+        body = UserSummarySerializer(user, context={"request": request}).data
         body["status"] = user.status
         body["email_sent"] = email_sent
         return Response(body, status=status.HTTP_201_CREATED)

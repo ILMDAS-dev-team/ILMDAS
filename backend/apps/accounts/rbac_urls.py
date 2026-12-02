@@ -4,6 +4,8 @@ from django.urls import path
 
 from .views import (
     CurrentUserRolesView,
+    MemberDetailView,
+    MemberListView,
     RoleListView,
     StaffAccountCreateView,
     StaffInviteResendView,
@@ -22,6 +24,8 @@ urlpatterns = [
         name="staff-invite-resend",
     ),
     path("users/me/roles/", CurrentUserRolesView.as_view(), name="current-user-roles"),
+    path("members/", MemberListView.as_view(), name="member-list"),
+    path("members/<int:user_id>/", MemberDetailView.as_view(), name="member-detail"),
     path(
         "users/<int:user_id>/roles/",
         UserRoleAssignView.as_view(),
