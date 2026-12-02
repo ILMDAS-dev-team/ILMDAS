@@ -177,6 +177,9 @@ delivery record id, not the recipient address. This proves the wiring; real Brev
 delivery is proven only by sending from staging and checking the inbox and Brevo
 dashboard.
 
+Delivery-status webhooks are not implemented. If they are added later, verify
+Brevo's webhook signature before any state change, and keep the payload out of logs.
+
 ### Reset links
 
 `FRONTEND_BASE_URL` is the address written into the email link. Keep
@@ -187,12 +190,16 @@ The raw token appears only in that link and in memory. It is stored as a SHA-256
 digest and is never written to logs or notification records. Notification failures
 log only the template, record id, and failure class.
 
+Production sends reset email in a worker thread, so a known address does not take
+measurably longer than an unknown one. Local development and tests stay synchronous
+for predictable output.
+
 ### Account-existence disclosure
 
 `PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS` is `false` in `.env.example`, in Compose, and
-in production settings. Production forces it off even if the variable is set.
-It enables account enumeration, so turn it on only in a local `.env` while testing
-the reset form:
+in base settings. Only the development settings module reads the variable, so
+production and test cannot enable it even when it is set. It enables account
+enumeration, so turn it on only in a local `.env` while testing the reset form:
 
 ```dotenv
 PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS=true

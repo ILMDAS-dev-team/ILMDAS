@@ -1,8 +1,8 @@
 """Send a test email through the configured notification provider.
 
 Use this in staging to confirm the Brevo (or SMTP) configuration before relying on
-password-reset delivery. The command prints only the recipient and record id; the
-message body contains no secret.
+password-reset delivery. The command prints only the record id; the message body
+contains no secret.
 """
 
 from __future__ import annotations
