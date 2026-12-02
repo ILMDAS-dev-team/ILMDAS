@@ -173,7 +173,8 @@ docker compose -f docker-compose.dev.yml exec backend python manage.py send_test
 ```
 
 The command succeeds only when the provider reports `sent`. It prints only the
-delivery record id, not the recipient address. This proves the wiring; real Brevo
+delivery record id, not the recipient address. Each run sends one message and records
+one delivery attempt, so it is not idempotent. This proves the wiring; real Brevo
 delivery is proven only by sending from staging and checking the inbox and Brevo
 dashboard.
 
