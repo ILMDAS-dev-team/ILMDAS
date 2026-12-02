@@ -6,16 +6,18 @@ IQQO-ILMDAS-SRS-001 v1.0; no approval is implied here.
 
 | Requirement | Status | Evidence or gap |
 |---|---|---|
-| FR-CIR-011 — due-date reminders by email and SMS | **Partial** | Email delivery is implemented through Django's `EMAIL_BACKEND`: Gmail SMTP for local testing, Brevo via `django-anymail` for staging/production. **SMS is not implemented.** |
+| FR-CIR-011 — due-date reminders by email and SMS | **Partial** | Email delivery is implemented through Django's `EMAIL_BACKEND`: Mailpit captures mail in local development, and Brevo delivers over its HTTPS API via `django-anymail` in staging/production. **SMS is not implemented.** |
 | BRULE-011 — notification provider selection | **Open for SMS** | Email provider is configuration-only and Brevo is the staging/production recommendation. SMS provider is not approved; Brevo SMS needs its own assessment. |
 | BRULE-008 — retention and personal data | **Applied to delivery** | Notification records store recipient, template, status, error class, and timestamps, but no message body. Delivery logs contain no recipient address or reset secret. |
 | FR-SEC-002 / FR-SEC-004 — password reset | **Implemented** | One-time reset links are emailed, tokens are stored only as SHA-256 digests, and account existence is hidden outside an explicit local-development opt-in. Production sends in a worker thread so response time does not reveal whether the account exists. |
 
 ## Email delivery
 
-Email is delivered. Real Brevo delivery is proven only by `send_test_email` in
-staging, followed by an inbox check and a matching event in the Brevo dashboard.
-The Anymail test backend verifies wiring without sending a message.
+Email is delivered. Local development uses Mailpit, which captures messages at
+`http://localhost:8025` and does not deliver them. Real Brevo delivery is proven only
+by `send_test_email` in staging, followed by an inbox check and a matching event in
+the Brevo dashboard. The Anymail test backend verifies wiring without sending a
+message.
 
 Before production, the IQQO sending domain must have SPF, DKIM, and DMARC records,
 and the Brevo data-processing terms must be accepted.

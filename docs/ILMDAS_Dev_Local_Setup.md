@@ -114,34 +114,34 @@ API is not on that address. The client sends `X-Correlation-ID` on every request
 
 Password-reset delivery has two supported modes. Choose one.
 
-### Option 1: Gmail SMTP (local testing only)
+### Option 1: Mailpit (local development)
 
-The compose file defaults to Gmail:
+The compose stack runs Mailpit and captures every message locally. No credentials
+or internet access are needed. Start the stack and open http://localhost:8025 to
+read the captured messages.
+
+Compose defaults:
 
 ```dotenv
 EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
-EMAIL_HOST=smtp.gmail.com
-EMAIL_PORT=587
-EMAIL_HOST_USER=gosagobena1@gmail.com
-DEFAULT_FROM_EMAIL=gosagobena1@gmail.com
-EMAIL_USE_TLS=true
+EMAIL_HOST=mailpit
+EMAIL_PORT=1025
+EMAIL_USE_TLS=false
+EMAIL_USE_SSL=false
+DEFAULT_FROM_EMAIL=noreply@ilmdas.local
 ```
 
-Create a repository-root `.env` from `.env.example` (the file is gitignored) and
-add a Google App Password:
+Mailpit does not deliver mail, so use it to inspect the reset link and message
+content. Remove any old Gmail SMTP overrides from your local `.env`; the compose
+defaults now point at Mailpit. Do not point a phone or another device at
+`localhost:3010` unless the frontend is reachable from that device.
 
-```dotenv
-EMAIL_HOST_PASSWORD=your-google-app-password
-```
+### Option 2: Brevo transactional API (staging and production)
 
-For Gmail, enable 2-Step Verification and create a Google App Password. Do not use
-your normal Gmail password.
-
-### Option 2: Brevo transactional API (recommended for staging and production)
-
-ILMDAS sends through `django-anymail`, so Brevo is a configuration change rather
-than a code change. Brevo also provides SMS, but Anymail covers email only; SMS
-still needs its own integration.
+ILMDAS sends through `django-anymail` over Brevo's HTTPS API, so it works on
+networks that block SMTP ports. Brevo is a configuration change rather than a code
+change. Brevo also provides SMS, but Anymail covers email only; SMS still needs its
+own integration.
 
 ```dotenv
 NOTIFICATION_EMAIL_PROVIDER=apps.notifications.providers.EmailBackendProvider
@@ -172,11 +172,12 @@ Send a delivery test before relying on reset email:
 docker compose -f docker-compose.dev.yml exec backend python manage.py send_test_email --to you@example.org
 ```
 
-The command succeeds only when the provider reports `sent`. It prints only the
-delivery record id, not the recipient address. Each run sends one message and records
-one delivery attempt, so it is not idempotent. This proves the wiring; real Brevo
-delivery is proven only by sending from staging and checking the inbox and Brevo
-dashboard.
+With Mailpit, the command records `sent` and the message appears at
+http://localhost:8025. With Brevo, the command succeeds only when the provider
+reports `sent`. It prints only the delivery record id, not the recipient address.
+Each run sends one message and records one delivery attempt, so it is not
+idempotent. Real Brevo delivery is proven only by sending from staging and
+checking the inbox and Brevo dashboard.
 
 Delivery-status webhooks are not implemented. If they are added later, verify
 Brevo's webhook signature before any state change, and keep the payload out of logs.
