@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-import threading
 import time
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
@@ -119,22 +118,75 @@ def test_development_reads_the_disclosure_opt_in(monkeypatch):
     assert development.PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS is True
 
 
+def test_blank_email_settings_fall_back_to_defaults(monkeypatch):
+    from importlib import reload
+
+    from config.settings import base
+
+    with monkeypatch.context() as patched:
+        for name in (
+            "EMAIL_BACKEND",
+            "EMAIL_PORT",
+            "EMAIL_TIMEOUT",
+            "PASSWORD_RESET_TOKEN_TTL_SECONDS",
+            "FRONTEND_BASE_URL",
+        ):
+            patched.setenv(name, "")
+        reload(base)
+
+        assert base.EMAIL_BACKEND == "django.core.mail.backends.console.EmailBackend"
+        assert base.EMAIL_PORT == 25
+        assert base.EMAIL_TIMEOUT == 10
+        assert base.PASSWORD_RESET_TOKEN_TTL_SECONDS == 1800
+        assert base.FRONTEND_BASE_URL == "http://localhost:3010"
+
+    # Leave the module as the environment expects it for the other tests.
+    reload(base)
+
+
+def test_frontend_base_url_drops_a_trailing_slash(monkeypatch):
+    from importlib import reload
+
+    from config.settings import base
+
+    with monkeypatch.context() as patched:
+        patched.setenv("FRONTEND_BASE_URL", "https://library.example/")
+        reload(base)
+        assert base.FRONTEND_BASE_URL == "https://library.example"
+
+    reload(base)
+
+
+def test_production_defaults_to_smtp_submission(monkeypatch):
+    from importlib import reload
+
+    from config.settings import base, production
+
+    with monkeypatch.context() as patched:
+        for name in ("EMAIL_BACKEND", "EMAIL_PORT", "EMAIL_USE_TLS"):
+            patched.delenv(name, raising=False)
+        reload(base)
+        reload(production)
+
+        assert production.EMAIL_BACKEND == "django.core.mail.backends.smtp.EmailBackend"
+        assert production.EMAIL_PORT == 587
+        assert production.EMAIL_USE_TLS is True
+
+    reload(base)
+
+
 @pytest.mark.django_db
 def test_known_and_unknown_addresses_take_similar_time(api_client, user, settings, monkeypatch):
     settings.NOTIFICATION_EMAIL_BACKGROUND = True
     settings.PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS = False
-    delivered = threading.Event()
+    settings.NOTIFICATION_EMAIL_PROVIDER = "apps.notifications.testing.RecordingProvider"
 
-    class EventProvider:
-        def send(self, *, recipient: str, subject: str, body: str) -> None:
-            time.sleep(0.6)
-            delivered.set()
+    submitted = []
 
-    monkeypatch.setattr(
-        "apps.notifications.services.get_email_provider",
-        lambda: EventProvider(),
-    )
-    monkeypatch.setattr(NotificationMessage, "mark_sent", lambda self: None)
+    def capture(func, *args, **kwargs):
+        submitted.append((func, args, kwargs))
+
+    monkeypatch.setattr("apps.accounts.password_reset.run_in_background", capture)
 
     start = time.monotonic()
     known = _request_reset(api_client)
@@ -145,9 +197,15 @@ def test_known_and_unknown_addresses_take_similar_time(api_client, user, setting
     unknown_elapsed = time.monotonic() - start
 
     assert known.data == unknown.data == {"detail": GENERIC_RESET_RESPONSE}
-    # A synchronous send would make the known path roughly 0.6s slower.
+    # The known path hands token issuance and delivery to the worker.
     assert abs(known_elapsed - unknown_elapsed) < 0.4
-    assert delivered.wait(timeout=2)
+    assert len(submitted) == 1
+
+    # Run the captured worker synchronously: it must still issue and send the link.
+    func, args, kwargs = submitted[0]
+    func(*args, **kwargs)
+    assert PasswordResetToken.objects.filter(user=user, used_at__isnull=True).exists()
+    assert NotificationMessage.objects.get().status == NotificationStatus.SENT
 
 
 @pytest.mark.django_db
@@ -403,6 +461,31 @@ def test_change_password_rejects_a_wrong_current_password(api_client, user):
     assert response.status_code == 400
     assert response.data["code"] == "validation_error"
     assert "current_password" in response.data["errors"]
+    user.refresh_from_db()
+    assert user.check_password(OLD_PASSWORD)
+
+
+@pytest.mark.django_db
+def test_change_password_is_throttled(api_client, user, monkeypatch):
+    from apps.accounts.throttling import PasswordChangeRateThrottle
+
+    monkeypatch.setattr(PasswordChangeRateThrottle, "rate", "2/minute", raising=False)
+    api_client.force_login(user)
+
+    for _ in range(2):
+        response = api_client.post(
+            "/api/v1/auth/password/change/",
+            {"current_password": "wrong-secret", "new_password": NEW_PASSWORD},
+            format="json",
+        )
+        assert response.status_code == 400
+
+    blocked = api_client.post(
+        "/api/v1/auth/password/change/",
+        {"current_password": OLD_PASSWORD, "new_password": NEW_PASSWORD},
+        format="json",
+    )
+    assert blocked.status_code == 429
     user.refresh_from_db()
     assert user.check_password(OLD_PASSWORD)
 

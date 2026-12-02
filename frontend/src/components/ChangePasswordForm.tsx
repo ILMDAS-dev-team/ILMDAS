@@ -18,10 +18,12 @@ export function ChangePasswordForm() {
   const [loading, setLoading] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [message, setMessage] = useState<string | null>(null)
+  const [success, setSuccess] = useState(false)
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setMessage(null)
+    setSuccess(false)
     setFieldErrors({})
 
     const nextFieldErrors: FieldErrors = {}
@@ -49,6 +51,7 @@ export function ChangePasswordForm() {
     setLoading(true)
     try {
       await changePassword(currentPassword, newPassword)
+      setSuccess(true)
       setMessage("Your password has been changed")
       setCurrentPassword("")
       setNewPassword("")
@@ -151,9 +154,15 @@ export function ChangePasswordForm() {
       </form>
 
       {message ? (
-        <p className="account-success" role="status">
-          {message}
-        </p>
+        success ? (
+          <p className="account-success" role="status">
+            {message}
+          </p>
+        ) : (
+          <p className="account-error" role="alert">
+            {message}
+          </p>
+        )
       ) : null}
     </section>
   )

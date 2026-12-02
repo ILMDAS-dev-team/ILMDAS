@@ -18,8 +18,8 @@ from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
-from apps.notifications.models import NotificationMessage
-from apps.notifications.services import send_email
+from apps.notifications.models import NotificationMessage, NotificationStatus
+from apps.notifications.services import run_in_background, send_email
 
 from .models import PasswordResetToken, User
 
@@ -156,3 +156,23 @@ def send_password_reset_email(
         body=body,
         background=background,
     )
+
+
+def queue_password_reset_email(user: User) -> None:
+    """Issue the token and deliver the link in the notification worker.
+
+    Doing the token reads and writes off the request thread keeps the known-address
+    path's database work close to the unknown-address path (ILMDAS-30 review).
+    """
+    run_in_background(_issue_and_deliver_password_reset, user.pk)
+
+
+def _issue_and_deliver_password_reset(user_id: int) -> None:
+    user = User.objects.filter(pk=user_id, is_active=True).first()
+    if user is None or not user.email:
+        return
+    _token, raw_token = issue_password_reset_token(user)
+    message = send_password_reset_email(user, raw_token)
+    if message.status != NotificationStatus.SENT:
+        # Nothing reached the user, so the link must not stay redeemable.
+        invalidate_password_reset_tokens(user)

@@ -10,7 +10,9 @@ The message ``body`` is never stored or logged: it can contain a one-time reset 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 from django.db import close_old_connections
 
@@ -66,6 +68,23 @@ def _deliver_in_worker(
     close_old_connections()
     try:
         _deliver(message, recipient=recipient, subject=subject, body=body)
+    finally:
+        close_old_connections()
+
+
+def run_in_background(func: Callable[..., None], /, *args: Any, **kwargs: Any) -> None:
+    """Run ``func`` in the shared notification worker with fresh DB connections.
+
+    Callers use this for work that must not add measurable latency to a request, such
+    as issuing a password-reset token (ILMDAS-30).
+    """
+    _executor.submit(_run_in_worker, func, *args, **kwargs)
+
+
+def _run_in_worker(func: Callable[..., None], *args: Any, **kwargs: Any) -> None:
+    close_old_connections()
+    try:
+        func(*args, **kwargs)
     finally:
         close_old_connections()
 

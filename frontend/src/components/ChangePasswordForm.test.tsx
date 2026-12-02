@@ -59,6 +59,21 @@ test("shows a wrong current-password error inline", async () => {
   expect(screen.queryByRole("alert")).not.toBeInTheDocument()
 })
 
+test("shows a non-field error as an alert instead of a success message", async () => {
+  change.mockRejectedValue(
+    new PasswordResetError("Too many attempts. Wait a few minutes and try again.", 429)
+  )
+  render(<ChangePasswordForm />)
+
+  fill()
+  fireEvent.click(screen.getByRole("button", { name: "Change password" }))
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Too many attempts. Wait a few minutes and try again."
+  )
+  expect(screen.queryByRole("status")).not.toBeInTheDocument()
+})
+
 test("confirms success without echoing the password", async () => {
   change.mockResolvedValue(undefined)
   render(<ChangePasswordForm />)

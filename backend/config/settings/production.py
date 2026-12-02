@@ -14,7 +14,15 @@ DEBUG = False
 ENVIRONMENT = "production"
 
 # Real email delivery in production: SMTP unless EMAIL_BACKEND names another provider.
+# Base stays local-friendly (console backend, localhost:25, TLS off), so give the
+# production SMTP path its usual submission defaults when the environment is silent.
 EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND") or "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT") or "587")
+EMAIL_USE_TLS = (os.environ.get("EMAIL_USE_TLS") or "true").strip().lower() in (
+    "true",
+    "1",
+    "yes",
+)
 
 # Account enumeration must never be exposed in production, whatever the environment
 # variable says. The flag exists only for local password-reset testing.

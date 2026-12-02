@@ -33,6 +33,7 @@ from apps.accounts.password_reset import (
     complete_password_reset,
     invalidate_password_reset_tokens,
     issue_password_reset_token,
+    queue_password_reset_email,
     send_password_reset_email,
 )
 from apps.accounts.permissions import HasRole
@@ -64,6 +65,7 @@ from apps.notifications.models import NotificationStatus
 
 from .throttling import (
     LoginRateThrottle,
+    PasswordChangeRateThrottle,
     PasswordResetConfirmRateThrottle,
     PasswordResetRateThrottle,
     RegistrationRateThrottle,
@@ -629,10 +631,25 @@ class PasswordResetRequestView(APIView):
             )
             return _password_reset_response(account_exists=False)
 
-        _token, raw_token = issue_password_reset_token(user)
         background = getattr(settings, "NOTIFICATION_EMAIL_BACKGROUND", False)
-        message = send_password_reset_email(user, raw_token, background=background)
-        if not background and message.status != NotificationStatus.SENT:
+        if background:
+            # Issue the token and send in the worker so the known-address path does
+            # the same request-time work as the unknown-address path (ILMDAS-30).
+            queue_password_reset_email(user)
+            record_audit_event(
+                action="auth.password_reset.requested",
+                actor=user,
+                object_type="user",
+                object_id=str(user.id),
+                details={"account_found": True, "delivery": "queued"},
+                request=request,
+                outcome=AuditOutcome.SUCCESS,
+            )
+            return _password_reset_response(account_exists=True, delivery="queued")
+
+        _token, raw_token = issue_password_reset_token(user)
+        message = send_password_reset_email(user, raw_token)
+        if message.status != NotificationStatus.SENT:
             # Nothing reached the user, so the link must not stay redeemable.
             invalidate_password_reset_tokens(user)
 
@@ -705,6 +722,7 @@ class PasswordChangeView(APIView):
     """Change a known password after checking the current one."""
 
     permission_classes = [IsAuthenticated]
+    throttle_classes = [PasswordChangeRateThrottle]
 
     def post(self, request):
         serializer = PasswordChangeSerializer(data=request.data, context={"request": request})

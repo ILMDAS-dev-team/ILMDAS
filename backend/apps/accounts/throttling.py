@@ -23,3 +23,9 @@ class PasswordResetRateThrottle(AnonRateThrottle):
 
 class PasswordResetConfirmRateThrottle(AnonRateThrottle):
     scope = "password_reset_confirm"
+
+
+class PasswordChangeRateThrottle(UserRateThrottle):
+    """Limit current-password guessing by a signed-in session (ILMDAS-30)."""
+
+    scope = "password_change"
