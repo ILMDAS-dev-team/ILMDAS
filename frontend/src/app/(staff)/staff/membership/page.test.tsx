@@ -8,9 +8,7 @@ jest.mock("@/lib/members", () => ({
   ...jest.requireActual("@/lib/members"),
   fetchMembers: jest.fn(),
   fetchMember: jest.fn(),
-  createMember: jest.fn(),
   updateMember: jest.fn(),
-  checkDuplicateMember: jest.fn(),
 }))
 jest.mock("@/lib/membership", () => ({
   ...jest.requireActual("@/lib/membership"),

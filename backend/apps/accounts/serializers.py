@@ -7,7 +7,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
-from apps.accounts.constants import STAFF_ROLE_CODES
+from apps.accounts.constants import ROLE_GUEST, ROLE_MEMBER, STAFF_ROLE_CODES
 from apps.accounts.models import Role, UserRole
 
 User = get_user_model()
@@ -43,6 +43,16 @@ class AssignRoleSerializer(serializers.Serializer):
     role_code = serializers.SlugField(max_length=50)
 
     def validate_role_code(self, value):
+        # Membership comes only from an approved subscription, and every account gets
+        # guest when it is created, so neither role can be granted by hand (ILMDAS-32).
+        if value == ROLE_MEMBER:
+            raise serializers.ValidationError(
+                "Membership comes from an approved subscription and can't be assigned by hand."
+            )
+        if value == ROLE_GUEST:
+            raise serializers.ValidationError(
+                "Every account gets the guest role when it is created; it can't be assigned by hand."
+            )
         if not Role.objects.filter(code=value).exists():
             raise serializers.ValidationError(f"Role with code '{value}' does not exist.")
         return value
