@@ -108,6 +108,17 @@ def test_production_never_reveals_whether_an_account_exists(monkeypatch):
     assert production.PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS is False
 
 
+def test_development_reads_the_disclosure_opt_in(monkeypatch):
+    from importlib import reload
+
+    from config.settings import development
+
+    monkeypatch.setenv("PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS", "true")
+    reload(development)
+
+    assert development.PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS is True
+
+
 @pytest.mark.django_db
 def test_known_and_unknown_addresses_take_similar_time(api_client, user, settings, monkeypatch):
     settings.NOTIFICATION_EMAIL_BACKGROUND = True
