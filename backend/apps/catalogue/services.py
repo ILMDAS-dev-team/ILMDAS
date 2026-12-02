@@ -1,0 +1,97 @@
+"""Catalogue resource rules: stable identifiers, creation, update and audit (ILMDAS-37).
+
+E-books are the current focus; catalogue fields will be customised later.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from django.db import IntegrityError, transaction
+
+from apps.audit.models import record_audit_event
+from apps.core.exceptions import ServiceUnavailable
+
+from .constants import RESOURCE_IDENTIFIER_PREFIX
+from .models import Resource
+
+EDITABLE_FIELDS = (
+    "title",
+    "creator",
+    "resource_type",
+    "publication_date",
+    "language",
+    "ownership",
+    "category",
+    "access_level",
+)
+
+
+def new_resource_identifier() -> str:
+    """An opaque, unique identifier that is never reused.
+
+    A UUID is used instead of a counter so a removed record can never free its
+    identifier for a later resource.
+    """
+    return f"{RESOURCE_IDENTIFIER_PREFIX}-{uuid.uuid4().hex}"
+
+
+def _audit(action: str, actor: Any, resource: Resource, request: Any, **details: Any) -> None:
+    record_audit_event(
+        action=action,
+        actor=actor,
+        object_type="Resource",
+        object_id=str(resource.pk),
+        details={
+            "identifier": resource.identifier,
+            "resource_type": resource.resource_type,
+            "access_level": resource.access_level,
+            **details,
+        },
+        request=request,
+    )
+
+
+def create_resource(data: dict[str, Any], *, actor: Any, request: Any = None) -> Resource:
+    """Create a resource, assigning its stable identifier on the server.
+
+    Identifier collisions are retried, and the unique constraint is the final guard.
+    """
+    resource: Resource | None = None
+    for _ in range(5):
+        try:
+            with transaction.atomic():
+                resource = Resource.objects.create(
+                    identifier=new_resource_identifier(),
+                    created_by=actor,
+                    **data,
+                )
+            break
+        except IntegrityError:  # a parallel creation took the identifier; try again
+            resource = None
+    if resource is None:
+        raise ServiceUnavailable()
+
+    _audit("catalogue.resource.created", actor, resource, request)
+    return resource
+
+
+def update_resource(
+    resource: Resource, data: dict[str, Any], *, actor: Any, request: Any = None
+) -> Resource:
+    """Edit a resource's catalogue fields. The identifier never changes."""
+    with transaction.atomic():
+        locked = Resource.objects.select_for_update().get(pk=resource.pk)
+        changed: list[str] = []
+        for field in EDITABLE_FIELDS:
+            if field not in data:
+                continue
+            value = data[field]
+            if getattr(locked, field) != value:
+                setattr(locked, field, value)
+                changed.append(field)
+        locked.save()
+
+    _audit("catalogue.resource.updated", actor, locked, request, fields=changed)
+    return locked
