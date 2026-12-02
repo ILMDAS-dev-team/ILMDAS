@@ -387,12 +387,15 @@ def test_paid_request_is_approved_and_the_guest_becomes_a_member(
         "membership.payment_recorded",
         "membership.approved",
         "role.assigned",
+        "member.registered",
     ]
 
     api_client.force_authenticate(guest)
     mine = api_client.get("/api/v1/membership/me/")
     assert mine.data["isMember"] is True
     assert mine.data["subscription"]["plan"]["slug"] == "standard"
+    assert mine.data["member"]["member_number"].startswith("MBR-")
+    assert mine.data["member"]["digital_id"].startswith("DIG-")
 
 
 @pytest.mark.django_db

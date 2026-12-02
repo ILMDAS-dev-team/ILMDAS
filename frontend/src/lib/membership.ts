@@ -102,6 +102,12 @@ export type Subscription = {
 export type MyMembership = {
   isMember: boolean
   subscription: Subscription | null
+  /** Set once a subscription has been approved (ILMDAS-32); kept after expiry. */
+  member: {
+    member_number: string
+    digital_id: string
+    status: "active" | "suspended" | "inactive"
+  } | null
   requests: MembershipRequest[]
 }
 

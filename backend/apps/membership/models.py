@@ -211,12 +211,12 @@ class MemberStatus(models.TextChoices):
 
 
 class Member(models.Model):
-    """A registered library member and their stable identifiers (ILMDAS-32).
+    """A member's stable identifiers and profile (ILMDAS-32).
 
-    A member is a distinct entity from a user account. The optional ``user`` link is
-    only set when the member needs to sign in; most members are registered by staff
-    without an account. ``member_number`` and ``digital_id`` are generated on the
-    server, are unique, and never change after creation.
+    Subscribing makes someone a member: the record is created when a paid membership
+    request is approved (``services.approve``), and it always belongs to that user
+    account. ``member_number`` and ``digital_id`` are generated on the server, are
+    unique, and never change. Renewal reuses the same record; expiry makes it inactive.
     """
 
     member_number = models.CharField(
@@ -244,13 +244,10 @@ class Member(models.Model):
         default=MemberStatus.ACTIVE,
         db_index=True,
     )
-    # Optional login account. One member profile per account, but a member need not
-    # have an account at all.
+    # The subscribing account. One member record per account.
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         related_name="member_profile",
     )
     created_by = models.ForeignKey(

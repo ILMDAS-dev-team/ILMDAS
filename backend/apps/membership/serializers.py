@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
-from apps.accounts.models import User
-
 from .models import (
     Member,
     MembershipDocument,
@@ -152,19 +150,15 @@ def mask_phone(phone: str) -> str:
 
 
 class MemberSerializer(serializers.ModelSerializer):
-    """Create, update and read a member. Identifiers are server-owned and read-only."""
+    """Read and update a member. Identifiers, category and account are server-owned.
 
-    category = serializers.SlugRelatedField(
-        slug_field="slug", queryset=MembershipPlan.objects.all()
-    )
+    The category follows the member's approved subscription, and the account is the
+    one that subscribed, so staff edit only the profile and the status here.
+    """
+
+    category = serializers.CharField(source="category.slug", read_only=True)
     category_name = serializers.CharField(source="category.name", read_only=True)
-    user = serializers.PrimaryKeyRelatedField(
-        queryset=User.objects.all(), required=False, allow_null=True
-    )
-    member_number = serializers.CharField(read_only=True)
-    digital_id = serializers.CharField(read_only=True)
-    # Staff confirm a duplicate warning to write the record anyway.
-    confirm_duplicate = serializers.BooleanField(required=False, default=False, write_only=True)
+    user = serializers.PrimaryKeyRelatedField(read_only=True)
 
     class Meta:
         model = Member
@@ -183,7 +177,6 @@ class MemberSerializer(serializers.ModelSerializer):
             "created_by",
             "created_at",
             "updated_at",
-            "confirm_duplicate",
         ]
         read_only_fields = [
             "id",
@@ -193,16 +186,6 @@ class MemberSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-
-    def validate_user(self, user):
-        if user is None:
-            return user
-        existing = Member.objects.filter(user=user)
-        if self.instance is not None:
-            existing = existing.exclude(pk=self.instance.pk)
-        if existing.exists():
-            raise serializers.ValidationError("This account is already linked to a member.")
-        return user
 
 
 class MemberListSerializer(serializers.ModelSerializer):

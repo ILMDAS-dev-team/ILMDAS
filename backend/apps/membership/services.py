@@ -21,6 +21,7 @@ from typing import Any
 
 from django.core.files.uploadedfile import UploadedFile
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -33,7 +34,6 @@ from apps.core.storage import ObjectStorage, ObjectStorageError
 
 from .constants import (
     ALLOWED_DOCUMENT_TYPES,
-    DUPLICATE_MEMBER_MESSAGE,
     MAX_DOCUMENT_BYTES,
     MAX_DOCUMENTS_PER_REQUEST,
     MEMBER_NUMBER_PREFIX,
@@ -284,6 +284,9 @@ def approve(membership_request: MembershipRequest, *, actor: Any, request: Any =
             },
             request=request,
         )
+        # The member record (number and digital ID) exists only once a paid
+        # subscription is approved (ILMDAS-32).
+        ensure_member(locked.user, locked.plan, actor=actor, request=request)
     return locked, subscription
 
 
@@ -352,6 +355,10 @@ def expire_memberships(now: datetime | None = None) -> int:
                     source=UserRole.Source.MEMBERSHIP,
                 ).delete()
                 role_removed = deleted > 0
+                # A suspended member stays suspended; only an active one lapses.
+                Member.objects.filter(user=subscription.user, status=MemberStatus.ACTIVE).update(
+                    status=MemberStatus.INACTIVE, updated_at=now
+                )
             record_audit_event(
                 action="membership.expired",
                 actor="system",
@@ -369,13 +376,12 @@ def expire_memberships(now: datetime | None = None) -> int:
 
 # ---- Member register (ILMDAS-32) ----
 #
-# A member is a distinct entity from a user account. Staff register members, the
-# server generates a stable member number and digital ID, and duplicate detection
-# warns before a record is written. Identifiers are never regenerated.
+# A member record holds the stable member number and digital ID of an account that
+# holds, or has held, an approved subscription. It is created by ``approve`` and
+# never by hand: subscribing is what makes someone a member. Renewal reuses the same
+# record, and identifiers are never regenerated.
 
-
-def _normalize(value: str) -> str:
-    return " ".join(value.split()).casefold()
+_IDENTIFIER_ATTEMPTS = 5
 
 
 def _member_number_candidate() -> str:
@@ -398,42 +404,6 @@ def _new_digital_id() -> str:
     return f"DIG-{uuid.uuid4().hex}"
 
 
-def find_duplicate_member(
-    *,
-    first_name: str,
-    last_name: str,
-    email: str = "",
-    phone: str = "",
-    exclude_pk: int | None = None,
-) -> Member | None:
-    """Return a member with matching identity details, or ``None``.
-
-    The rule is conservative: the full name must match and at least one contact
-    field (email or phone) must match. The result is used only to warn staff; it
-    never reveals the existing member's details to the caller.
-    """
-    candidates = Member.objects.filter(
-        first_name__iexact=first_name.strip(), last_name__iexact=last_name.strip()
-    )
-    if exclude_pk is not None:
-        candidates = candidates.exclude(pk=exclude_pk)
-
-    target_first = _normalize(first_name)
-    target_last = _normalize(last_name)
-    target_email = email.strip().casefold()
-    target_phone = phone.strip()
-    for member in candidates.iterator():
-        if _normalize(member.first_name) != target_first:
-            continue
-        if _normalize(member.last_name) != target_last:
-            continue
-        if target_email and member.email and member.email.strip().casefold() == target_email:
-            return member
-        if target_phone and member.phone and member.phone.strip() == target_phone:
-            return member
-    return None
-
-
 def _audit_member(action: str, actor: Any, member: Member, request: Any, **details: Any) -> None:
     # Only non-sensitive identifiers are recorded; names and contact details are not.
     record_audit_event(
@@ -451,56 +421,58 @@ def _audit_member(action: str, actor: Any, member: Member, request: Any, **detai
     )
 
 
-def create_member(
-    data: dict[str, Any],
-    *,
-    actor: Any,
-    request: Any = None,
-    confirm_duplicate: bool = False,
-) -> Member:
-    """Register a member, generating a member number and digital ID.
-
-    Duplicate detection blocks by default (a ``Conflict``); staff confirm to proceed.
-    Identifier collisions from concurrent registrations are retried, and the unique
-    constraints are the final guard.
-    """
-    first_name = str(data["first_name"]).strip()
-    last_name = str(data["last_name"]).strip()
-    email = str(data.get("email") or "").strip()
-    phone = str(data.get("phone") or "").strip()
-
-    if not confirm_duplicate and find_duplicate_member(
-        first_name=first_name, last_name=last_name, email=email, phone=phone
-    ):
-        raise Conflict(DUPLICATE_MEMBER_MESSAGE)
-
-    category = data["category"]
-    status = data.get("status") or MemberStatus.ACTIVE
-    user = data.get("user")
-
-    member: Member | None = None
-    for _ in range(5):
+def _create_member(user: Any, plan: MembershipPlan, *, actor: Any) -> Member:
+    """Insert a member with fresh identifiers, retrying only identifier collisions."""
+    for _ in range(_IDENTIFIER_ATTEMPTS):
+        member_number = _member_number_candidate()
+        digital_id = _new_digital_id()
         try:
             with transaction.atomic():
-                member = Member.objects.create(
-                    member_number=_member_number_candidate(),
-                    digital_id=_new_digital_id(),
-                    first_name=first_name,
-                    last_name=last_name,
-                    email=email,
-                    phone=phone,
-                    category=category,
-                    status=status,
+                return Member.objects.create(
+                    member_number=member_number,
+                    digital_id=digital_id,
+                    first_name=user.first_name or user.get_username(),
+                    last_name=user.last_name,
+                    email=user.email,
+                    category=plan,
+                    status=MemberStatus.ACTIVE,
                     user=user,
                     created_by=actor,
                 )
-            break
-        except IntegrityError:  # a parallel registration took the number; try again
-            member = None
-    if member is None:
-        raise ServiceUnavailable()
+        except IntegrityError:
+            # A parallel approval took the number: try the next one. Any other
+            # constraint failure is a real error and is raised as it is.
+            if not Member.objects.filter(
+                Q(member_number=member_number) | Q(digital_id=digital_id)
+            ).exists():
+                raise
+    raise ServiceUnavailable()
 
-    _audit_member("member.registered", actor, member, request)
+
+def ensure_member(user: Any, plan: MembershipPlan, *, actor: Any, request: Any = None) -> Member:
+    """Give an account with a newly approved subscription its member record.
+
+    The first approval creates the record and its identifiers. A later approval
+    (renewal or a new plan) keeps the identifiers, moves the member to the plan's
+    category and makes an inactive member active again. A suspended member stays
+    suspended: lifting a suspension is a staff decision.
+    """
+    member = Member.objects.select_for_update().filter(user=user).first()
+    if member is None:
+        member = _create_member(user, plan, actor=actor)
+        _audit_member("member.registered", actor, member, request)
+        return member
+
+    changed: list[str] = []
+    if member.category_id != plan.pk:
+        member.category = plan
+        changed.append("category")
+    if member.status == MemberStatus.INACTIVE:
+        member.status = MemberStatus.ACTIVE
+        changed.append("status")
+    if changed:
+        member.save()
+        _audit_member("member.updated", actor, member, request, fields=changed)
     return member
 
 
@@ -510,44 +482,22 @@ def update_member(
     *,
     actor: Any,
     request: Any = None,
-    confirm_duplicate: bool = False,
 ) -> Member:
-    """Update a member's profile. The member number and digital ID never change."""
+    """Update a member's profile or status. Identifiers and category never change here."""
     with transaction.atomic():
         locked = Member.objects.select_for_update().select_related("category").get(pk=member.pk)
-        first_name = str(data.get("first_name", locked.first_name)).strip()
-        last_name = str(data.get("last_name", locked.last_name)).strip()
-        email = str(data.get("email", locked.email)).strip()
-        phone = str(data.get("phone", locked.phone)).strip()
-
-        if not confirm_duplicate and find_duplicate_member(
-            first_name=first_name,
-            last_name=last_name,
-            email=email,
-            phone=phone,
-            exclude_pk=locked.pk,
-        ):
-            raise Conflict(DUPLICATE_MEMBER_MESSAGE)
-
         changed: list[str] = []
-        for field, value in (
-            ("first_name", first_name),
-            ("last_name", last_name),
-            ("email", email),
-            ("phone", phone),
-        ):
+        for field in ("first_name", "last_name", "email", "phone", "status"):
+            if field not in data:
+                continue
+            value = data[field]
+            if isinstance(value, str):
+                value = value.strip()
             if getattr(locked, field) != value:
+                setattr(locked, field, value)
                 changed.append(field)
-            setattr(locked, field, value)
-        if "category" in data and locked.category_id != data["category"].pk:
-            locked.category = data["category"]
-            changed.append("category")
-        if "status" in data and locked.status != data["status"]:
-            locked.status = data["status"]
-            changed.append("status")
-        if "user" in data and locked.user_id != getattr(data["user"], "pk", None):
-            locked.user = data["user"]
-            changed.append("user")
+        if not changed:
+            return locked
         locked.save()
 
     _audit_member("member.updated", actor, locked, request, fields=changed)

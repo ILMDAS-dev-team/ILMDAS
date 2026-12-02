@@ -303,6 +303,50 @@ def test_user_must_keep_at_least_one_role(api_client):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("role_code", [ROLE_MEMBER, ROLE_GUEST])
+def test_member_and_guest_cannot_be_assigned_by_hand(api_client, role_code):
+    seed_roles()
+    admin = _admin("assign_admin")
+    target = _make_user("no_subscription")
+    UserRole.objects.filter(user=target, role__code=role_code).delete()
+    api_client.force_authenticate(admin)
+    response = api_client.post(
+        f"/api/v1/users/{target.id}/roles/", {"role_code": role_code}, format="json"
+    )
+    assert response.status_code == 400
+    assert not _has_role(target, role_code)
+    assert target.is_member is False
+
+
+@pytest.mark.django_db
+def test_subscription_member_role_cannot_be_removed_by_hand(api_client):
+    seed_roles()
+    admin = _admin("remove_admin")
+    target = _make_user("subscriber")
+    UserRole.objects.create(
+        user=target,
+        role=Role.objects.get(code=ROLE_MEMBER),
+        source=UserRole.Source.MEMBERSHIP,
+    )
+    api_client.force_authenticate(admin)
+    response = api_client.delete(f"/api/v1/users/{target.id}/roles/{ROLE_MEMBER}/")
+    assert response.status_code == 409
+    assert _has_role(target, ROLE_MEMBER)
+
+
+@pytest.mark.django_db
+def test_leftover_hand_assigned_member_role_can_be_removed(api_client):
+    seed_roles()
+    admin = _admin("cleanup_admin")
+    target = _make_user("legacy_member")
+    _assign(target, ROLE_MEMBER)  # source defaults to manual
+    api_client.force_authenticate(admin)
+    response = api_client.delete(f"/api/v1/users/{target.id}/roles/{ROLE_MEMBER}/")
+    assert response.status_code == 200
+    assert not _has_role(target, ROLE_MEMBER)
+
+
+@pytest.mark.django_db
 def test_admin_can_remove_another_admins_role_when_one_remains(api_client):
     seed_roles()
     admin = _admin("keeper")

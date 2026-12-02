@@ -6,7 +6,6 @@ from rest_framework.routers import SimpleRouter
 from .views import (
     ApproveRequestView,
     DocumentFileView,
-    MemberDuplicateCheckView,
     MemberManageViewSet,
     MembershipDocumentUploadView,
     MembershipRequestCreateView,
@@ -31,11 +30,6 @@ urlpatterns = [
         "requests/<int:pk>/documents/",
         MembershipDocumentUploadView.as_view(),
         name="membership-request-documents",
-    ),
-    path(
-        "manage/members/duplicate/",
-        MemberDuplicateCheckView.as_view(),
-        name="membership-member-duplicate",
     ),
     path(
         "manage/requests/",

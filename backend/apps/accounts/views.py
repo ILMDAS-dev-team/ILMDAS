@@ -19,7 +19,7 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 
-from apps.accounts.constants import ROLE_SYSTEM_ADMINISTRATOR
+from apps.accounts.constants import ROLE_MEMBER, ROLE_SYSTEM_ADMINISTRATOR
 from apps.accounts.emails import send_email_verification, send_staff_invite
 from apps.accounts.models import Role, UserAccountStatus, UserRole
 from apps.accounts.permissions import HasRole
@@ -144,6 +144,13 @@ class UserRoleRemoveView(APIView):
         target_user = get_object_or_404(User, pk=user_id)
         role = get_object_or_404(Role, code=role_code)
         assignment = UserRole.objects.filter(user=target_user, role=role)
+
+        # A member role from an approved subscription ends with the subscription
+        # (expire_memberships). A leftover hand-assigned one may still be removed.
+        if assignment.filter(role__code=ROLE_MEMBER, source=UserRole.Source.MEMBERSHIP).exists():
+            raise Conflict(
+                "This member role comes from a subscription and ends when the subscription expires."
+            )
 
         if assignment.exists():
             # SRS: every active account holds one or more roles.

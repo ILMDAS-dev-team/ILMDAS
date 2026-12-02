@@ -41,7 +41,12 @@ const researcher: Plan = {
 }
 
 const guest = { id: 5, username: "chaltu", email: "", roles: [{ code: "guest", name: "Guest" }] }
-const noMembership: MyMembership = { isMember: false, subscription: null, requests: [] }
+const noMembership: MyMembership = {
+  isMember: false,
+  subscription: null,
+  member: null,
+  requests: [],
+}
 
 function openRequest(plan: Plan): MembershipRequest {
   return {

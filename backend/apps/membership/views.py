@@ -89,17 +89,27 @@ class PlanManageViewSet(
 
 
 class MyMembershipView(APIView):
-    """The signed-in account's current subscription and its requests."""
+    """The signed-in account's current subscription, member identifiers and requests."""
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
         subscription = services.current_subscription(request.user)
         requests = MembershipRequest.objects.filter(user=request.user).prefetch_related("documents")
+        member = Member.objects.filter(user=request.user).first()
         return Response(
             {
                 "isMember": request.user.is_member,
                 "subscription": SubscriptionSerializer(subscription).data if subscription else None,
+                "member": (
+                    {
+                        "member_number": member.member_number,
+                        "digital_id": member.digital_id,
+                        "status": member.status,
+                    }
+                    if member
+                    else None
+                ),
                 "requests": MembershipRequestSerializer(requests, many=True).data,
             }
         )
@@ -246,11 +256,14 @@ class RejectRequestView(StaffRequestMixin, APIView):
 class MemberManageViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
-    mixins.CreateModelMixin,
     mixins.UpdateModelMixin,
     viewsets.GenericViewSet,
 ):
-    """Staff register and maintain members. Identifiers are generated server-side."""
+    """Staff view and maintain members.
+
+    There is no create: a member record is made when a paid membership request is
+    approved (see ``services.approve``).
+    """
 
     queryset = Member.objects.select_related("category", "user").all()
     serializer_class = MemberSerializer
@@ -262,41 +275,10 @@ class MemberManageViewSet(
             return MemberListSerializer
         return MemberSerializer
 
-    def perform_create(self, serializer):
-        member = services.create_member(
-            serializer.validated_data,
-            actor=self.request.user,
-            request=self.request,
-            confirm_duplicate=serializer.validated_data.get("confirm_duplicate", False),
-        )
-        serializer.instance = member
-
     def perform_update(self, serializer):
-        member = services.update_member(
+        serializer.instance = services.update_member(
             serializer.instance,
             serializer.validated_data,
             actor=self.request.user,
             request=self.request,
-            confirm_duplicate=serializer.validated_data.get("confirm_duplicate", False),
         )
-        serializer.instance = member
-
-
-class MemberDuplicateCheckView(APIView):
-    """Warn staff about a possible duplicate without revealing existing details."""
-
-    permission_classes = [IsAuthenticated, HasRole]
-    required_roles = MEMBER_MANAGER_ROLES
-
-    def get(self, request):
-        first_name = request.query_params.get("first_name", "")
-        last_name = request.query_params.get("last_name", "")
-        if not first_name.strip() or not last_name.strip():
-            raise ValidationError({"name": ["Enter a first and last name to check."]})
-        match = services.find_duplicate_member(
-            first_name=first_name,
-            last_name=last_name,
-            email=request.query_params.get("email", ""),
-            phone=request.query_params.get("phone", ""),
-        )
-        return Response({"duplicate": match is not None})
