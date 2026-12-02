@@ -1,6 +1,7 @@
 "use client"
 
 import { FormEvent, useCallback, useEffect, useState } from "react"
+import { MaskedContact } from "@/components/MaskedContact"
 import { RequireRole } from "@/components/RequireRole"
 import { useAuth } from "@/context/AuthContext"
 import { errorFields, errorMessage, type FieldErrors } from "@/lib/apiErrors"
@@ -263,9 +264,10 @@ function RequestQueue() {
             {requests.map((request) => (
               <tr key={request.id}>
                 <td>
-                  {request.user.first_name} {request.user.last_name} ({request.user.username})
+                  <MaskedContact value={request.user.first_name} />{" "}
+                  <MaskedContact value={request.user.last_name} /> ({request.user.username})
                   <br />
-                  {request.user.email}
+                  <MaskedContact value={request.user.email} />
                 </td>
                 <td>{request.plan.name}</td>
                 <td>
