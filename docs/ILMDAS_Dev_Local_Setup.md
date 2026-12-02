@@ -150,6 +150,10 @@ BREVO_API_KEY=your-brevo-api-key
 DEFAULT_FROM_EMAIL=no-reply@your-verified-domain.example
 ```
 
+`DEFAULT_FROM_EMAIL` must use a domain or address you control and have verified in
+Brevo. `noreply@ilmdas.local` is only for Mailpit and must not be used in staging or
+production.
+
 Before going live:
 
 1. Verify the sending domain in Brevo and publish SPF, DKIM, and DMARC records.
