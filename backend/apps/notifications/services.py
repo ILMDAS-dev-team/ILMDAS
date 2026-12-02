@@ -91,9 +91,12 @@ def send_email(
     )
 
     if background:
+        # Hand a separate instance to the worker so the caller keeps the queued status
+        # even if a fast provider finishes before the response is rendered.
+        worker_message = NotificationMessage.objects.get(pk=message.pk)
         _executor.submit(
             _deliver_in_worker,
-            message,
+            worker_message,
             recipient=recipient,
             subject=subject,
             body=body,

@@ -238,3 +238,27 @@ def test_background_email_delivery_returns_pending_then_calls_provider(settings,
     assert message.status == NotificationStatus.PENDING
     assert delivered.wait(timeout=2)
     assert provider.messages[0]["recipient"] == "chaltu@example.org"
+
+
+@pytest.mark.django_db
+def test_background_delivery_keeps_the_callers_status_pending(settings, monkeypatch):
+    settings.NOTIFICATION_EMAIL_PROVIDER = "apps.notifications.testing.RecordingProvider"
+
+    class InlineExecutor:
+        """Run the worker immediately so the race is deterministic."""
+
+        def submit(self, fn, *args, **kwargs):
+            fn(*args, **kwargs)
+
+    monkeypatch.setattr("apps.notifications.services._executor", InlineExecutor())
+
+    message = send_email(
+        template="accounts.password_reset",
+        recipient="chaltu@example.org",
+        subject="Reset your ILMDAS password",
+        body="use-this-link-once",
+        background=True,
+    )
+
+    assert message.status == NotificationStatus.PENDING
+    assert NotificationMessage.objects.get(pk=message.pk).status == NotificationStatus.SENT
