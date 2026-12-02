@@ -112,9 +112,14 @@ The staff IIIF page is http://localhost:3010/staff/status. With an empty
 `frontend/.env` is optional. Set `NEXT_PUBLIC_API_URL=http://localhost:8010` if the
 API is not on that address. The client sends `X-Correlation-ID` on every request.
 
-Password-reset delivery uses SMTP. The compose file defaults to Gmail:
+Password-reset delivery has two supported modes. Choose one.
+
+### Option 1: Gmail SMTP (local testing only)
+
+The compose file defaults to Gmail:
 
 ```dotenv
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
 EMAIL_HOST=smtp.gmail.com
 EMAIL_PORT=587
 EMAIL_HOST_USER=gosagobena1@gmail.com
@@ -130,22 +135,77 @@ EMAIL_HOST_PASSWORD=your-google-app-password
 ```
 
 For Gmail, enable 2-Step Verification and create a Google App Password. Do not use
-your normal Gmail password. Then restart the backend:
+your normal Gmail password.
+
+### Option 2: Brevo transactional API (recommended for staging and production)
+
+ILMDAS sends through `django-anymail`, so Brevo is a configuration change rather
+than a code change. Brevo also provides SMS, but Anymail covers email only; SMS
+still needs its own integration.
+
+```dotenv
+NOTIFICATION_EMAIL_PROVIDER=apps.notifications.providers.EmailBackendProvider
+EMAIL_BACKEND=anymail.backends.brevo.EmailBackend
+BREVO_API_KEY=your-brevo-api-key
+DEFAULT_FROM_EMAIL=no-reply@your-verified-domain.example
+```
+
+Before going live:
+
+1. Verify the sending domain in Brevo and publish SPF, DKIM, and DMARC records.
+2. Confirm Brevo delivers to Ethiopian addresses and check SMS sender-ID rules
+   separately if SMS is added.
+3. Review the data-processing terms: member names, contacts, and loan details leave
+   the system.
+4. Estimate monthly volume from loans, due-date reminders, and overdue notices
+   before choosing a plan.
+
+Then restart the backend:
 
 ```powershell
 docker compose -f docker-compose.dev.yml up -d --force-recreate backend
 ```
 
+Send a delivery test before relying on reset email:
+
+```powershell
+docker compose -f docker-compose.dev.yml exec backend python manage.py send_test_email --to you@example.org
+```
+
+The command succeeds only when the provider reports `sent`. It prints only the
+delivery record id, not the recipient address. This proves the wiring; real Brevo
+delivery is proven only by sending from staging and checking the inbox and Brevo
+dashboard.
+
+### Reset links
+
 `FRONTEND_BASE_URL` is the address written into the email link. Keep
 `http://localhost:3010` only when you open the link on the same machine. If you open
 the email on a phone, use a LAN or deployed URL that the phone can reach.
 
+The raw token appears only in that link and in memory. It is stored as a SHA-256
+digest and is never written to logs or notification records. Notification failures
+log only the template, record id, and failure class.
+
 ### Account-existence disclosure
 
-Development compose sets `PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS=true`. The reset API
-then returns `account_exists` and `delivery`, and the form shows whether the address
-matched an active account and whether SMTP sent the message. This is deliberately
-off by default outside development because it enables account enumeration.
+`PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS` is `false` in `.env.example`, in Compose, and
+in production settings. Production forces it off even if the variable is set.
+It enables account enumeration, so turn it on only in a local `.env` while testing
+the reset form:
+
+```dotenv
+PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS=true
+```
+
+The API then returns `account_exists` and `delivery`, and the form shows whether
+the address matched an active account and whether email delivery succeeded.
+
+### Notification coverage
+
+FR-CIR-011 requires both email and SMS due-date reminders. Email delivery is
+implemented; SMS is not. Anymail does not cover Brevo SMS, so SMS needs its own work
+item, including an Ethiopian sender-ID and delivery check before it can be planned.
 
 WhatsApp delivery is not enabled. It requires a WhatsApp Business / Twilio/Meta API
 account, a verified sender, and a phone number stored on the user.
