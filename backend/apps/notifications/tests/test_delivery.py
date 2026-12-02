@@ -71,8 +71,8 @@ def test_send_email_records_failure_when_provider_raises(settings, monkeypatch):
 
 
 @pytest.mark.django_db
-def test_smtp_provider_sends_through_configured_mail_backend(settings):
-    settings.NOTIFICATION_EMAIL_PROVIDER = "apps.notifications.providers.SmtpEmailProvider"
+def test_email_backend_provider_sends_through_configured_mail_backend(settings):
+    settings.NOTIFICATION_EMAIL_PROVIDER = "apps.notifications.providers.EmailBackendProvider"
     settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
     settings.EMAIL_HOST = "smtp.example.org"
     settings.DEFAULT_FROM_EMAIL = "noreply@example.org"
@@ -96,6 +96,7 @@ def test_smtp_provider_sends_through_configured_mail_backend(settings):
 @pytest.mark.django_db
 def test_smtp_provider_records_failure_when_host_is_missing(settings):
     settings.NOTIFICATION_EMAIL_PROVIDER = "apps.notifications.providers.SmtpEmailProvider"
+    settings.EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
     settings.EMAIL_HOST = ""
     settings.DEFAULT_FROM_EMAIL = "noreply@example.org"
 
@@ -113,9 +114,84 @@ def test_smtp_provider_records_failure_when_host_is_missing(settings):
 @pytest.mark.django_db
 def test_smtp_provider_records_failure_when_password_is_missing(settings):
     settings.NOTIFICATION_EMAIL_PROVIDER = "apps.notifications.providers.SmtpEmailProvider"
+    settings.EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
     settings.EMAIL_HOST = "smtp.example.org"
     settings.EMAIL_HOST_USER = "chaltu@example.org"
     settings.EMAIL_HOST_PASSWORD = ""
+    settings.DEFAULT_FROM_EMAIL = "noreply@example.org"
+
+    message = send_email(
+        template="accounts.password_reset",
+        recipient="chaltu@example.org",
+        subject="Reset your ILMDAS password",
+        body="use-this-link-once",
+    )
+
+    assert message.status == NotificationStatus.FAILED
+    assert message.error == "RuntimeError"
+
+
+@pytest.mark.django_db
+def test_email_backend_provider_sends_through_brevo_test_backend(settings):
+    settings.NOTIFICATION_EMAIL_PROVIDER = "apps.notifications.providers.EmailBackendProvider"
+    settings.EMAIL_BACKEND = "anymail.backends.test.EmailBackend"
+    settings.BREVO_API_KEY = "test-brevo-key"  # pragma: allowlist secret
+    settings.ANYMAIL = {"BREVO_API_KEY": settings.BREVO_API_KEY}
+    settings.DEFAULT_FROM_EMAIL = "noreply@example.org"
+    mail.outbox.clear()
+
+    message = send_email(
+        template="accounts.password_reset",
+        recipient="chaltu@example.org",
+        subject="Reset your ILMDAS password",
+        body="use-this-link-once",
+    )
+
+    assert message.status == NotificationStatus.SENT
+    assert len(mail.outbox) == 1
+    assert mail.outbox[0].to == ["chaltu@example.org"]
+    assert mail.outbox[0].from_email == "noreply@example.org"
+    assert "use-this-link-once" in mail.outbox[0].body
+
+
+@pytest.mark.django_db
+def test_brevo_provider_records_failure_when_api_key_is_missing(settings):
+    settings.NOTIFICATION_EMAIL_PROVIDER = "apps.notifications.providers.BrevoEmailProvider"
+    settings.EMAIL_BACKEND = "anymail.backends.brevo.EmailBackend"
+    settings.BREVO_API_KEY = ""
+    settings.DEFAULT_FROM_EMAIL = "noreply@example.org"
+
+    message = send_email(
+        template="accounts.password_reset",
+        recipient="chaltu@example.org",
+        subject="Reset your ILMDAS password",
+        body="use-this-link-once",
+    )
+
+    assert message.status == NotificationStatus.FAILED
+    assert message.error == "RuntimeError"
+
+
+@pytest.mark.django_db
+def test_send_test_email_command_reports_success(settings, capsys):
+    from django.core.management import call_command
+
+    settings.NOTIFICATION_EMAIL_PROVIDER = "apps.notifications.testing.RecordingProvider"
+
+    call_command("send_test_email", to="chaltu@example.org")
+
+    out = capsys.readouterr().out
+    assert "Sent test email (message " in out
+    assert "chaltu@example.org" not in out
+    assert RecordingProvider.messages[0]["recipient"] == "chaltu@example.org"
+    assert RecordingProvider.messages[0]["subject"] == "ILMDAS email delivery test"
+
+
+@pytest.mark.django_db
+def test_brevo_provider_rejects_a_different_backend(settings):
+    settings.NOTIFICATION_EMAIL_PROVIDER = "apps.notifications.providers.BrevoEmailProvider"
+    settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    settings.BREVO_API_KEY = "test-brevo-key"  # pragma: allowlist secret
     settings.DEFAULT_FROM_EMAIL = "noreply@example.org"
 
     message = send_email(

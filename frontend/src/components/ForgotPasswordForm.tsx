@@ -7,7 +7,7 @@ import Link from "next/link"
 const GENERIC_RESET_RESPONSE = "If an account exists for that address, a reset link has been sent."
 const NO_ACCOUNT_RESPONSE = "No ILMDAS account uses that email address."
 const DELIVERY_FAILED_RESPONSE =
-  "An account exists, but the reset email could not be sent. Check the SMTP settings."
+  "An account exists, but the reset email could not be sent. Check the email delivery settings."
 const RESET_SENT_RESPONSE = "A reset link has been sent to that email address."
 
 type FieldErrors = {

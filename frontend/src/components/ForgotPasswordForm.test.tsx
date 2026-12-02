@@ -71,7 +71,7 @@ test("shows when no active account uses the address", async () => {
   expect(await screen.findByText("No ILMDAS account uses that email address.")).toBeInTheDocument()
 })
 
-test("shows when the account exists but SMTP delivery failed", async () => {
+test("shows when the account exists but email delivery failed", async () => {
   mockApiFetch.mockResolvedValue({
     response: {
       ok: true,
@@ -88,12 +88,12 @@ test("shows when the account exists but SMTP delivery failed", async () => {
 
   expect(
     await screen.findByText(
-      "An account exists, but the reset email could not be sent. Check the SMTP settings."
+      "An account exists, but the reset email could not be sent. Check the email delivery settings."
     )
   ).toBeInTheDocument()
 })
 
-test("confirms delivery when the account exists and SMTP sent the message", async () => {
+test("confirms delivery when the account exists and email was sent", async () => {
   mockApiFetch.mockResolvedValue({
     response: {
       ok: true,
