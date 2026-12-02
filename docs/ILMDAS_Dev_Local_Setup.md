@@ -196,6 +196,9 @@ The raw token appears only in that link and in memory. It is stored as a SHA-256
 digest and is never written to logs or notification records. Notification failures
 log only the template, record id, and failure class.
 
+The reset page removes the token from the address bar after it loads and serves
+`Referrer-Policy: no-referrer`, so the link is not sent to third-party sites.
+
 Production sends reset email in a worker thread, so a known address does not take
 measurably longer than an unknown one. Local development and tests stay synchronous
 for predictable output.
