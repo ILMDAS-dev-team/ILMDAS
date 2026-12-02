@@ -22,6 +22,13 @@ message.
 Before production, the IQQO sending domain must have SPF, DKIM, and DMARC records,
 and the Brevo data-processing terms must be accepted.
 
+## Localization review
+
+The reset copy exists in English, Afaan Oromoo, and Amharic, and tests assert that
+every key is present and does not fall back to English. Existence is not proof of
+quality: an IQQO subject-matter expert must review the Afaan Oromoo and Amharic
+wording before production.
+
 Delivery-status webhooks are not implemented. If they are added later, verify Brevo's
 webhook signature before any state change, and keep the payload out of logs.
 

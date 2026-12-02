@@ -163,6 +163,9 @@ Before going live:
    the system.
 4. Estimate monthly volume from loans, due-date reminders, and overdue notices
    before choosing a plan.
+5. Have an IQQO subject-matter expert review the Afaan Oromoo and Amharic reset
+   copy. The tests prove every string exists; they do not prove the wording is
+   correct.
 
 Then restart the backend:
 
