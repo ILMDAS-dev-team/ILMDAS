@@ -4,6 +4,14 @@ import { ApiRequestError } from "@/lib/apiErrors"
 import type { ManagedPlan, StaffMembershipRequest } from "@/lib/membership"
 
 jest.mock("@/context/AuthContext", () => ({ useAuth: jest.fn() }))
+jest.mock("@/lib/members", () => ({
+  ...jest.requireActual("@/lib/members"),
+  fetchMembers: jest.fn(),
+  fetchMember: jest.fn(),
+  createMember: jest.fn(),
+  updateMember: jest.fn(),
+  checkDuplicateMember: jest.fn(),
+}))
 jest.mock("@/lib/membership", () => ({
   ...jest.requireActual("@/lib/membership"),
   fetchRequestQueue: jest.fn(),
@@ -18,6 +26,7 @@ jest.mock("@/lib/membership", () => ({
 }))
 
 import { useAuth } from "@/context/AuthContext"
+import { fetchMembers } from "@/lib/members"
 import {
   approveRequest,
   createPlan,
@@ -81,6 +90,7 @@ beforeEach(() => {
   jest.clearAllMocks()
   ;(fetchRequestQueue as jest.Mock).mockResolvedValue([request("awaiting_approval")])
   ;(fetchManagedPlans as jest.Mock).mockResolvedValue([plan])
+  ;(fetchMembers as jest.Mock).mockResolvedValue([])
 })
 
 test("a librarian approves a paid request, and does not see plan management", async () => {

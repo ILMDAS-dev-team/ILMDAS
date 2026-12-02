@@ -35,8 +35,20 @@ export function buildHeaders(
   }
 }
 
+/**
+ * Without NEXT_PUBLIC_API_URL, call the API on the page's own hostname (port 8010).
+ * Opening the site on 127.0.0.1 while calling localhost (or the reverse) is cross-site,
+ * so the browser would drop the CSRF and session cookies and sign-in would fail.
+ */
+function defaultApiUrl(): string {
+  if (typeof window !== "undefined" && window.location?.hostname) {
+    return `${window.location.protocol}//${window.location.hostname}:8010`
+  }
+  return "http://localhost:8010"
+}
+
 export function apiBaseUrl(baseUrl?: string): string {
-  return (baseUrl || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8010").replace(/\/$/, "")
+  return (baseUrl || process.env.NEXT_PUBLIC_API_URL || defaultApiUrl()).replace(/\/$/, "")
 }
 
 export async function apiFetch(

@@ -12,6 +12,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Q
@@ -199,3 +200,89 @@ class MembershipSubscription(models.Model):
     @property
     def is_current(self) -> bool:
         return self.expired_at is None and self.starts_at <= timezone.now() < self.ends_at
+
+
+class MemberStatus(models.TextChoices):
+    """Lifecycle of a member record (ILMDAS-32)."""
+
+    ACTIVE = "active", "Active"
+    SUSPENDED = "suspended", "Suspended"
+    INACTIVE = "inactive", "Inactive"
+
+
+class Member(models.Model):
+    """A registered library member and their stable identifiers (ILMDAS-32).
+
+    A member is a distinct entity from a user account. The optional ``user`` link is
+    only set when the member needs to sign in; most members are registered by staff
+    without an account. ``member_number`` and ``digital_id`` are generated on the
+    server, are unique, and never change after creation.
+    """
+
+    member_number = models.CharField(
+        max_length=32,
+        unique=True,
+        db_index=True,
+        editable=False,
+        help_text="Server-generated, stable member number.",
+    )
+    digital_id = models.CharField(
+        max_length=64,
+        unique=True,
+        db_index=True,
+        editable=False,
+        help_text="Server-generated, stable identifier for the digital library card.",
+    )
+    first_name = models.CharField(max_length=150)
+    last_name = models.CharField(max_length=150)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=32, blank=True)
+    category = models.ForeignKey(MembershipPlan, on_delete=models.PROTECT, related_name="members")
+    status = models.CharField(
+        max_length=16,
+        choices=MemberStatus.choices,
+        default=MemberStatus.ACTIVE,
+        db_index=True,
+    )
+    # Optional login account. One member profile per account, but a member need not
+    # have an account at all.
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="member_profile",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["category", "status"])]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=MemberStatus.values),
+                name="membership_member_status_valid",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.member_number} ({self.first_name} {self.last_name})"
+
+    def save(self, *args, **kwargs) -> None:
+        """Keep the generated identifiers stable once the member exists."""
+        if not self._state.adding:
+            previous = Member.objects.filter(pk=self.pk).first()
+            if previous is not None and (
+                previous.member_number != self.member_number
+                or previous.digital_id != self.digital_id
+            ):
+                raise ValidationError("A member's number and digital ID cannot be changed.")
+        super().save(*args, **kwargs)

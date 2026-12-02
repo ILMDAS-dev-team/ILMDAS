@@ -19,11 +19,13 @@ from apps.accounts.throttling import UploadRateThrottle
 from apps.audit.models import record_audit_event
 
 from . import services
-from .constants import MEMBERSHIP_APPROVER_ROLES, PLAN_MANAGER_ROLES
-from .models import MembershipDocument, MembershipPlan, MembershipRequest
+from .constants import MEMBER_MANAGER_ROLES, MEMBERSHIP_APPROVER_ROLES, PLAN_MANAGER_ROLES
+from .models import Member, MembershipDocument, MembershipPlan, MembershipRequest
 from .serializers import (
     CreateRequestSerializer,
     DocumentSerializer,
+    MemberListSerializer,
+    MemberSerializer,
     MembershipRequestSerializer,
     PlanManageSerializer,
     PublicPlanSerializer,
@@ -242,3 +244,65 @@ class RejectRequestView(StaffRequestMixin, APIView):
         return Response(
             StaffMembershipRequestSerializer(rejected, context={"request": request}).data
         )
+
+
+# ---- Member register (ILMDAS-32) ----
+
+
+class MemberManageViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Staff register and maintain members. Identifiers are generated server-side."""
+
+    queryset = Member.objects.select_related("category", "user").all()
+    serializer_class = MemberSerializer
+    permission_classes = [IsAuthenticated, HasRole]
+    required_roles = MEMBER_MANAGER_ROLES
+
+    def get_serializer_class(self):
+        if self.action == "list":
+            return MemberListSerializer
+        return MemberSerializer
+
+    def perform_create(self, serializer):
+        member = services.create_member(
+            serializer.validated_data,
+            actor=self.request.user,
+            request=self.request,
+            confirm_duplicate=serializer.validated_data.get("confirm_duplicate", False),
+        )
+        serializer.instance = member
+
+    def perform_update(self, serializer):
+        member = services.update_member(
+            serializer.instance,
+            serializer.validated_data,
+            actor=self.request.user,
+            request=self.request,
+            confirm_duplicate=serializer.validated_data.get("confirm_duplicate", False),
+        )
+        serializer.instance = member
+
+
+class MemberDuplicateCheckView(APIView):
+    """Warn staff about a possible duplicate without revealing existing details."""
+
+    permission_classes = [IsAuthenticated, HasRole]
+    required_roles = MEMBER_MANAGER_ROLES
+
+    def get(self, request):
+        first_name = request.query_params.get("first_name", "")
+        last_name = request.query_params.get("last_name", "")
+        if not first_name.strip() or not last_name.strip():
+            raise ValidationError({"name": ["Enter a first and last name to check."]})
+        match = services.find_duplicate_member(
+            first_name=first_name,
+            last_name=last_name,
+            email=request.query_params.get("email", ""),
+            phone=request.query_params.get("phone", ""),
+        )
+        return Response({"duplicate": match is not None})
