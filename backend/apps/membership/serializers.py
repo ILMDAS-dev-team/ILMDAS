@@ -188,6 +188,33 @@ class MemberSerializer(serializers.ModelSerializer):
         ]
 
 
+class MemberSelfSerializer(serializers.ModelSerializer):
+    """A member's own record, shown on their profile (ILMDAS-35). Read-only.
+
+    Identity fields are kept by staff and the identifiers by the server, so nothing
+    here can be changed by the member.
+    """
+
+    category = serializers.CharField(source="category.slug", read_only=True)
+    category_name = serializers.CharField(source="category.name", read_only=True)
+
+    class Meta:
+        model = Member
+        fields = [
+            "member_number",
+            "digital_id",
+            "first_name",
+            "last_name",
+            "email",
+            "phone",
+            "category",
+            "category_name",
+            "status",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
 class MemberListSerializer(serializers.ModelSerializer):
     """A member in the staff register. Contact details are masked in list views."""
 

@@ -11,6 +11,7 @@ from .views import (
     MembershipRequestCreateView,
     MembershipRequestQueueView,
     MyMembershipView,
+    MyProfileView,
     PlanManageViewSet,
     PublicPlanListView,
     RecordPaymentView,
@@ -25,6 +26,7 @@ router.register("manage/members", MemberManageViewSet, basename="membership-memb
 urlpatterns = [
     path("plans/", PublicPlanListView.as_view(), name="membership-plans"),
     path("me/", MyMembershipView.as_view(), name="membership-me"),
+    path("me/profile/", MyProfileView.as_view(), name="membership-me-profile"),
     path("requests/", MembershipRequestCreateView.as_view(), name="membership-request-create"),
     path(
         "requests/<int:pk>/documents/",

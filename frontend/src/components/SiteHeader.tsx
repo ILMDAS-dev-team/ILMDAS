@@ -165,8 +165,7 @@ function AccountSlot() {
             {user.email ? <small>{user.email}</small> : null}
           </li>
           <li role="none">
-            {/* Profile page is ILMDAS-314; until then the membership page shows the account. */}
-            <Link role="menuitem" href="/membership">
+            <Link role="menuitem" href="/account">
               {t("nav.profile")}
             </Link>
           </li>

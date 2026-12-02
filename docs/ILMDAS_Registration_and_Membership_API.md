@@ -70,6 +70,7 @@ audited.
 | `POST membership/requests/` | Signed-in account | Body: `{"plan": "<slug>"}`. Status `awaiting_payment`. The price is fixed when the request is made. An account can have one open request at a time, and none while it has a current membership. |
 | `POST membership/requests/{id}/documents/` | The request's owner | Multipart field `file`: PDF, JPEG or PNG, up to 5 MB, at most 5 per request. The type is checked from the file content. |
 | `GET membership/me/` | Signed-in account | `isMember`, the current `subscription`, `member` (`member_number`, `digital_id`, `status`, or `null` before the first approval), and the account's `requests`. |
+| `GET membership/me/profile/` | Signed-in account | The caller's own profile (ILMDAS-35), read-only: `account`, `isMember`, `member` (full record, or `null` before the first approval), current `subscription`, and `loans` (`active`, `history`; empty until circulation adds loans). It takes no member id and ignores any in the query string. Other methods return `405`. |
 
 ## Staff approval queue (librarian, manager, system administrator)
 

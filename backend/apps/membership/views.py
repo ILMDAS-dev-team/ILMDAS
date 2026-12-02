@@ -17,6 +17,7 @@ from rest_framework.views import APIView
 from apps.accounts.permissions import HasRole
 from apps.accounts.throttling import UploadRateThrottle
 from apps.audit.models import record_audit_event
+from apps.circulation import services as circulation
 
 from . import services
 from .constants import MEMBER_MANAGER_ROLES, MEMBERSHIP_APPROVER_ROLES, PLAN_MANAGER_ROLES
@@ -25,6 +26,7 @@ from .serializers import (
     CreateRequestSerializer,
     DocumentSerializer,
     MemberListSerializer,
+    MemberSelfSerializer,
     MemberSerializer,
     MembershipRequestSerializer,
     PlanManageSerializer,
@@ -111,6 +113,36 @@ class MyMembershipView(APIView):
                     else None
                 ),
                 "requests": MembershipRequestSerializer(requests, many=True).data,
+            }
+        )
+
+
+class MyProfileView(APIView):
+    """The signed-in account's own profile and circulation history (ILMDAS-35).
+
+    Read-only. The path takes no account or member id, and any id in the query string
+    is ignored: the data is always the authenticated caller's, so one member can never
+    read another's history.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        member = Member.objects.select_related("category").filter(user=user).first()
+        subscription = services.current_subscription(user)
+        return Response(
+            {
+                "account": {
+                    "username": user.get_username(),
+                    "first_name": user.first_name,
+                    "last_name": user.last_name,
+                    "email": user.email,
+                },
+                "isMember": user.is_member,
+                "member": MemberSelfSerializer(member).data if member else None,
+                "subscription": SubscriptionSerializer(subscription).data if subscription else None,
+                "loans": circulation.member_loans(user),
             }
         )
 
