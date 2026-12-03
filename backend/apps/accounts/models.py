@@ -17,7 +17,6 @@ from .constants import (
     ROLE_DIGITAL_ARCHIVIST,
     ROLE_GUEST,
     ROLE_LIBRARIAN,
-    ROLE_MEMBER,
     ROLE_NAMES,
     ROLE_SYSTEM_ADMINISTRATOR,
 )
@@ -158,16 +157,14 @@ class User(AbstractUser):
 
     @property
     def is_member(self) -> bool:
-        """A current membership, or a member role an administrator assigned by hand.
+        """A current membership: the only way to become a member (ILMDAS-32).
 
-        The role an approval grants is not enough on its own: once the subscription's
-        period is over the account stops being a member at once, even before the
-        expiry job removes that role.
+        The member role is not checked: once the subscription's period is over the
+        account stops being a member at once, even before the expiry job removes
+        that role.
         """
         if not self.pk:
             return False
-        if self.user_roles.filter(role__code=ROLE_MEMBER, source=UserRole.Source.MANUAL).exists():
-            return True
         now = timezone.now()
         return self.subscriptions.filter(
             expired_at__isnull=True, starts_at__lte=now, ends_at__gt=now

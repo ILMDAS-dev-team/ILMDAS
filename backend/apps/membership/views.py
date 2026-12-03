@@ -131,7 +131,7 @@ class MyProfileView(APIView):
         user = request.user
         member = Member.objects.select_related("category").filter(user=user).first()
         subscription = services.current_subscription(user)
-        return Response(
+        response = Response(
             {
                 "account": {
                     "username": user.get_username(),
@@ -145,6 +145,9 @@ class MyProfileView(APIView):
                 "loans": circulation.member_loans(user),
             }
         )
+        # Personal data (contact details, digital ID, loans): never cache it.
+        response["Cache-Control"] = "no-store"
+        return response
 
 
 class MembershipRequestCreateView(APIView):

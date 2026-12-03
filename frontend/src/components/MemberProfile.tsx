@@ -1,9 +1,9 @@
 "use client"
 
 import Link from "next/link"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useAuth } from "@/context/AuthContext"
-import { errorMessage } from "@/lib/apiErrors"
+import { ApiRequestError, errorMessage } from "@/lib/apiErrors"
 import { MEMBER_STATUS_LABELS } from "@/lib/members"
 import { fetchMyProfile, type MyProfile, type ProfileLoan } from "@/lib/profile"
 
@@ -35,8 +35,10 @@ function LoanTable({
             <td>{loan.title}</td>
             <td>{formatDate(loan.borrowed_at)}</td>
             <td>
-              {returned && loan.returned_at
-                ? formatDate(loan.returned_at)
+              {returned
+                ? loan.returned_at
+                  ? formatDate(loan.returned_at)
+                  : "Not returned"
                 : formatDate(loan.due_at)}
             </td>
           </tr>
@@ -47,7 +49,7 @@ function LoanTable({
 }
 
 function ProfileDetails({ profile }: { profile: MyProfile }) {
-  const { account, member, subscription, loans } = profile
+  const { account, isMember, member, subscription, loans } = profile
   const name = [account.first_name, account.last_name].filter(Boolean).join(" ") || account.username
 
   return (
@@ -77,9 +79,13 @@ function ProfileDetails({ profile }: { profile: MyProfile }) {
           <dd>{member.phone || "—"}</dd>
           <dt>Current membership</dt>
           <dd>
-            {subscription
-              ? `${subscription.plan.name}, until ${formatDate(subscription.ends_at)}`
-              : "None. Renew on the membership page."}
+            {subscription && isMember ? (
+              `${subscription.plan.name}, until ${formatDate(subscription.ends_at)}`
+            ) : (
+              <>
+                Expired. <Link href="/membership">Renew on the membership page</Link>.
+              </>
+            )}
           </dd>
         </dl>
       ) : (
@@ -112,24 +118,45 @@ export function MemberProfile() {
   const { user, loading: authLoading } = useAuth()
   const [profile, setProfile] = useState<MyProfile | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [sessionEnded, setSessionEnded] = useState(false)
+  // Each load gets a number; only the latest one may update the page, so a slow
+  // response for a previous account never shows over the current one.
+  const latestLoad = useRef(0)
+  const userId = user?.id ?? null
 
   const load = useCallback(async () => {
+    const thisLoad = ++latestLoad.current
+    setProfile(null)
     setError(null)
+    setSessionEnded(false)
     try {
-      setProfile(await fetchMyProfile())
+      const loaded = await fetchMyProfile()
+      if (thisLoad === latestLoad.current) setProfile(loaded)
     } catch (caught) {
-      setError(errorMessage(caught, "Could not load your profile."))
+      if (thisLoad !== latestLoad.current) return
+      if (caught instanceof ApiRequestError && caught.status === 401) {
+        setSessionEnded(true)
+      } else {
+        setError(errorMessage(caught, "Could not load your profile."))
+      }
     }
   }, [])
 
   useEffect(() => {
     if (authLoading) return
-    if (user) {
+    if (userId !== null) {
       void load()
     } else {
+      latestLoad.current += 1
       setProfile(null)
+      setError(null)
+      setSessionEnded(false)
     }
-  }, [authLoading, user, load])
+    return () => {
+      // Drop any response still in flight for this account.
+      latestLoad.current += 1
+    }
+  }, [authLoading, userId, load])
 
   return (
     <section className="simple-page">
@@ -143,6 +170,12 @@ export function MemberProfile() {
         </p>
       ) : null}
 
+      {user && sessionEnded ? (
+        <p role="alert">
+          Your session has ended. <Link href="/login?next=/account">Sign in</Link> again.
+        </p>
+      ) : null}
+
       {user && error ? (
         <div role="alert">
           <p>{error}</p>
@@ -152,7 +185,7 @@ export function MemberProfile() {
         </div>
       ) : null}
 
-      {user && !profile && !error ? <p>Loading your profile…</p> : null}
+      {user && !profile && !error && !sessionEnded ? <p>Loading your profile…</p> : null}
 
       {user && profile ? <ProfileDetails profile={profile} /> : null}
     </section>

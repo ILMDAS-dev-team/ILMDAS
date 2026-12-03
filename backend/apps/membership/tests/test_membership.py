@@ -629,7 +629,7 @@ class _MemberOnlyView(APIView):
 
 
 @pytest.mark.django_db
-def test_guests_are_denied_member_only_endpoints():
+def test_guests_are_denied_member_only_endpoints(api_client, guest, librarian, plan):
     factory = APIRequestFactory()
     view = _MemberOnlyView.as_view()
 
@@ -637,8 +637,15 @@ def test_guests_are_denied_member_only_endpoints():
     force_authenticate(guest_request, user=make_user("g"))
     assert view(guest_request).status_code == 403
 
+    # A member role without a subscription does not open member-only endpoints.
+    stray_request = factory.get("/member-only/")
+    force_authenticate(stray_request, user=make_user("stray", ROLE_MEMBER))
+    assert view(stray_request).status_code == 403
+
+    request_id = _paid_request(api_client, guest, librarian, plan)
+    api_client.post(f"/api/v1/membership/manage/requests/{request_id}/approve/")
     member_request = factory.get("/member-only/")
-    force_authenticate(member_request, user=make_user("m", ROLE_MEMBER))
+    force_authenticate(member_request, user=guest)
     assert view(member_request).status_code == 200
 
     anonymous_request = factory.get("/member-only/")
@@ -666,23 +673,6 @@ def test_expired_membership_loses_access_before_the_expiry_job_runs(
     me = api_client.get("/api/v1/membership/me/")
     assert me.data["isMember"] is False
     assert me.data["subscription"] is None
-
-
-@pytest.mark.django_db
-def test_expiry_keeps_a_member_role_assigned_by_hand(api_client, guest, librarian, plan):
-    from apps.accounts.models import Role, UserRole
-
-    UserRole.objects.create(user=guest, role=Role.objects.get(code=ROLE_MEMBER))  # manual
-    request_id = _paid_request(api_client, guest, librarian, plan)
-    api_client.post(f"/api/v1/membership/manage/requests/{request_id}/approve/")
-    subscription = MembershipSubscription.objects.get()
-
-    assert services.expire_memberships(now=subscription.ends_at + timedelta(seconds=1)) == 1
-    assert ROLE_MEMBER in _roles(guest)
-    assert UserRole.objects.get(user=guest, role__code=ROLE_MEMBER).source == "manual"
-    assert guest.is_member is True
-    record = AuditRecord.objects.get(action="membership.expired")
-    assert record.details["member_role_removed"] is False
 
 
 @pytest.mark.django_db
@@ -779,3 +769,34 @@ def test_documents_cannot_be_verified_after_the_decision(
     response = api_client.post(f"/api/v1/membership/manage/documents/{document_id}/verify/")
     assert response.status_code == 409
     assert MembershipDocument.objects.get(pk=document_id).verified_at is None
+
+
+# ---- Separation of duties ----
+
+
+@pytest.mark.django_db
+def test_staff_cannot_approve_their_own_membership_request(api_client, librarian, plan):
+    request_id = _paid_request(api_client, librarian, librarian, plan)
+
+    api_client.force_authenticate(librarian)
+    response = api_client.post(f"/api/v1/membership/manage/requests/{request_id}/approve/")
+
+    assert response.status_code == 403
+    assert MembershipRequest.objects.get(pk=request_id).status == "awaiting_approval"
+    assert not MembershipSubscription.objects.exists()
+    assert ROLE_MEMBER not in _roles(librarian)
+
+
+@pytest.mark.django_db
+def test_another_approver_can_approve_a_staff_members_request(api_client, librarian, plan):
+    request_id = _paid_request(api_client, librarian, librarian, plan)
+    other = make_user("lib2", ROLE_LIBRARIAN)
+
+    api_client.force_authenticate(other)
+    response = api_client.post(f"/api/v1/membership/manage/requests/{request_id}/approve/")
+
+    assert response.status_code == 200
+    # Membership is added; the staff role stays.
+    assert {ROLE_LIBRARIAN, ROLE_MEMBER} <= _roles(librarian)
+    librarian.refresh_from_db()
+    assert librarian.is_member is True

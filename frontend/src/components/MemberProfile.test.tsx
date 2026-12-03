@@ -165,3 +165,86 @@ test("an error can be retried", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Try again" }))
   await waitFor(() => expect(screen.getByText("MBR-2026-000001")).toBeInTheDocument())
 })
+
+test("a past loan without a return date is not shown as returned", async () => {
+  signedIn()
+  ;(fetchMyProfile as jest.Mock).mockResolvedValue({
+    ...memberProfile,
+    loans: {
+      active: [],
+      history: [
+        {
+          id: 3,
+          title: "Lost Book",
+          borrowed_at: "2026-09-01T09:00:00Z",
+          due_at: "2026-09-15T09:00:00Z",
+          returned_at: null,
+        },
+      ],
+    },
+  })
+  render(<MemberProfile />)
+
+  const history = await screen.findByRole("table", { name: "Loan history" })
+  expect(history).toHaveTextContent("Not returned")
+  expect(history).not.toHaveTextContent(new Date("2026-09-15T09:00:00Z").toLocaleDateString())
+})
+
+test("a member whose subscription expired keeps their record and is asked to renew", async () => {
+  signedIn()
+  ;(fetchMyProfile as jest.Mock).mockResolvedValue({
+    ...memberProfile,
+    isMember: false,
+    subscription: null,
+  })
+  render(<MemberProfile />)
+
+  expect(await screen.findByText("MBR-2026-000001")).toBeInTheDocument()
+  expect(screen.getByText(/Expired\./)).toBeInTheDocument()
+  expect(screen.getByRole("link", { name: "Renew on the membership page" })).toHaveAttribute(
+    "href",
+    "/membership"
+  )
+  expect(screen.queryByText("You are not a member yet.", { exact: false })).toBeNull()
+})
+
+test("an ended session asks the user to sign in again instead of retrying", async () => {
+  signedIn()
+  ;(fetchMyProfile as jest.Mock).mockRejectedValue(new ApiRequestError("Sign in to continue.", 401))
+  render(<MemberProfile />)
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Your session has ended.")
+  expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute(
+    "href",
+    "/login?next=/account"
+  )
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
+})
+
+test("switching accounts never shows the previous account's profile", async () => {
+  let resolveFirst: (value: MyProfile) => void = () => {}
+  const first = new Promise<MyProfile>((resolve) => {
+    resolveFirst = resolve
+  })
+  const otherProfile: MyProfile = {
+    ...memberProfile,
+    account: { ...memberProfile.account, username: "abebe", first_name: "Abebe" },
+    member: { ...memberProfile.member!, member_number: "MBR-2026-000002" },
+  }
+  ;(fetchMyProfile as jest.Mock).mockReturnValueOnce(first).mockResolvedValueOnce(otherProfile)
+
+  ;(useAuth as jest.Mock).mockReturnValue({ user, loading: false })
+  const { rerender } = render(<MemberProfile />)
+  ;(useAuth as jest.Mock).mockReturnValue({
+    user: { ...user, id: 6, username: "abebe" },
+    loading: false,
+  })
+  rerender(<MemberProfile />)
+
+  expect(await screen.findByText("MBR-2026-000002")).toBeInTheDocument()
+  // The first account's response arrives late and is dropped.
+  resolveFirst(memberProfile)
+  await first
+  await waitFor(() => expect(screen.queryByText("MBR-2026-000001")).toBeNull())
+  expect(screen.getByText("MBR-2026-000002")).toBeInTheDocument()
+})

@@ -335,18 +335,6 @@ def test_subscription_member_role_cannot_be_removed_by_hand(api_client):
 
 
 @pytest.mark.django_db
-def test_leftover_hand_assigned_member_role_can_be_removed(api_client):
-    seed_roles()
-    admin = _admin("cleanup_admin")
-    target = _make_user("legacy_member")
-    _assign(target, ROLE_MEMBER)  # source defaults to manual
-    api_client.force_authenticate(admin)
-    response = api_client.delete(f"/api/v1/users/{target.id}/roles/{ROLE_MEMBER}/")
-    assert response.status_code == 200
-    assert not _has_role(target, ROLE_MEMBER)
-
-
-@pytest.mark.django_db
 def test_admin_can_remove_another_admins_role_when_one_remains(api_client):
     seed_roles()
     admin = _admin("keeper")

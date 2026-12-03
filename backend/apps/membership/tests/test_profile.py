@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -10,7 +11,7 @@ from apps.accounts.constants import ROLE_LIBRARIAN
 from apps.accounts.testing import make_user
 from apps.circulation import services as circulation
 from apps.membership import services
-from apps.membership.models import Member, MembershipPlan
+from apps.membership.models import Member, MembershipPlan, MembershipSubscription
 
 PROFILE_URL = "/api/v1/membership/me/profile/"
 
@@ -89,6 +90,30 @@ def test_guest_without_a_subscription_sees_account_only(api_client):
     assert response.data["member"] is None
     assert response.data["subscription"] is None
     assert response.data["account"]["username"] == "guest1"
+
+
+@pytest.mark.django_db
+def test_profile_is_not_cached(api_client, plan, librarian):
+    chaltu = _subscribed("chaltu", plan, librarian)
+    api_client.force_authenticate(chaltu)
+    response = api_client.get(PROFILE_URL)
+    assert response["Cache-Control"] == "no-store"
+
+
+@pytest.mark.django_db
+def test_expired_member_keeps_record_but_is_not_a_member(api_client, plan, librarian):
+    chaltu = _subscribed("chaltu", plan, librarian)
+    subscription = MembershipSubscription.objects.get(user=chaltu)
+    services.expire_memberships(now=subscription.ends_at + timedelta(seconds=1))
+
+    api_client.force_authenticate(chaltu)
+    response = api_client.get(PROFILE_URL)
+
+    assert response.status_code == 200
+    assert response.data["isMember"] is False
+    assert response.data["subscription"] is None
+    # The member number and record outlive the subscription.
+    assert response.data["member"]["member_number"] == Member.objects.get(user=chaltu).member_number
 
 
 # ---- Cross-member denial ----
