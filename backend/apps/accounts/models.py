@@ -8,12 +8,14 @@ from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Lower
 from django.utils import timezone
 
 from .constants import (
     ALL_ROLE_CODES,
     ROLE_DESCRIPTIONS,
     ROLE_DIGITAL_ARCHIVIST,
+    ROLE_GUEST,
     ROLE_LIBRARIAN,
     ROLE_MEMBER,
     ROLE_NAMES,
@@ -38,7 +40,15 @@ class Role(models.Model):
 
 
 class UserRole(models.Model):
-    """Assignment of a role to a user. A user may hold multiple roles."""
+    """Assignment of a role to a user. A user may hold multiple roles.
+
+    ``source`` records where the assignment came from, so membership expiry removes
+    only the member role an approval granted, never one an administrator assigned.
+    """
+
+    class Source(models.TextChoices):
+        MANUAL = "manual", "Assigned by hand"
+        MEMBERSHIP = "membership", "Granted by membership approval"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -54,6 +64,7 @@ class UserRole(models.Model):
         blank=True,
         related_name="assigned_user_roles",
     )
+    source = models.CharField(max_length=20, choices=Source.choices, default=Source.MANUAL)
 
     class Meta:
         unique_together = [("user", "role")]
@@ -65,7 +76,7 @@ class UserRole(models.Model):
 
 
 def seed_roles() -> None:
-    """Create the seven named ILMDAS roles if they do not already exist.
+    """Create the named ILMDAS roles if they do not already exist.
 
     Idempotent: re-running creates no duplicates.
     """
@@ -115,8 +126,15 @@ class User(AbstractUser):
         verbose_name_plural = "user accounts"
         constraints = [
             models.CheckConstraint(
-                check=Q(status__in=UserAccountStatus.values),
+                condition=Q(status__in=UserAccountStatus.values),
                 name="accounts_user_status_valid",
+            ),
+            # One account per email address, ignoring case. Blank emails (e.g. a
+            # superuser created from the command line) are not constrained.
+            models.UniqueConstraint(
+                Lower("email"),
+                condition=~Q(email=""),
+                name="accounts_user_email_ci_unique",
             ),
         ]
 
@@ -140,7 +158,25 @@ class User(AbstractUser):
 
     @property
     def is_member(self) -> bool:
-        return self.has_any_role(ROLE_MEMBER)
+        """A current membership, or a member role an administrator assigned by hand.
+
+        The role an approval grants is not enough on its own: once the subscription's
+        period is over the account stops being a member at once, even before the
+        expiry job removes that role.
+        """
+        if not self.pk:
+            return False
+        if self.user_roles.filter(role__code=ROLE_MEMBER, source=UserRole.Source.MANUAL).exists():
+            return True
+        now = timezone.now()
+        return self.subscriptions.filter(
+            expired_at__isnull=True, starts_at__lte=now, ends_at__gt=now
+        ).exists()
+
+    @property
+    def is_guest(self) -> bool:
+        """A registered account with no member role (ILMDAS-550)."""
+        return not self.is_member
 
     @property
     def is_library_staff(self) -> bool:
@@ -210,10 +246,11 @@ class User(AbstractUser):
         super().save(*args, **kwargs)
 
         if is_new:
-            # Every new account starts as a member; staff roles are assigned on top.
-            member = Role.objects.filter(code=ROLE_MEMBER).first()
-            if member is not None:
-                UserRole.objects.get_or_create(user=self, role=member)
+            # Every new account starts as a guest (ILMDAS-550). Staff roles are added on
+            # top, and the member role comes only from an approved membership (ILMDAS-554).
+            guest = Role.objects.filter(code=ROLE_GUEST).first()
+            if guest is not None:
+                UserRole.objects.get_or_create(user=self, role=guest)
 
 
 UserAccount = User

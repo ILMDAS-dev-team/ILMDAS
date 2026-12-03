@@ -1,10 +1,14 @@
 "use client"
 
+import Link from "next/link"
 import { FormEvent, useState } from "react"
 import { apiFetch, csrfHeader, ensureCsrfCookie } from "@/lib/api"
 import { navigateTo } from "@/lib/navigation"
 
 const GENERIC_ERROR = "Email or password is not correct. Try again."
+// 403 here means the CSRF check failed (missing or stale token), not bad credentials.
+const SESSION_ERROR = "Your session has expired. Reload the page and try again."
+const RATE_LIMIT_ERROR = "Too many attempts. Wait a few minutes and try again."
 
 type LoginFormProps = {
   title: string
@@ -50,7 +54,13 @@ export function LoginForm({ title, redirectTo }: LoginFormProps) {
       })
       if (!response.ok) {
         // Generic message: never reveal whether the account exists or is inactive.
-        setError(GENERIC_ERROR)
+        setError(
+          response.status === 403
+            ? SESSION_ERROR
+            : response.status === 429
+              ? RATE_LIMIT_ERROR
+              : GENERIC_ERROR
+        )
         return
       }
       navigateTo(redirectTo)
@@ -135,11 +145,8 @@ export function LoginForm({ title, redirectTo }: LoginFormProps) {
         </button>
 
         <p className="login-footer">
-          <span>New member?</span>
-          {/* Membership sign-up is a later ticket */}
-          <a href="#" onClick={(e) => e.preventDefault()}>
-            Create an account
-          </a>
+          <span>New here?</span>
+          <Link href="/register">Create an account</Link>
         </p>
       </form>
     </section>
