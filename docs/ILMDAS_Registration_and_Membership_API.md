@@ -69,7 +69,8 @@ audited.
 |---|---|---|
 | `POST membership/requests/` | Signed-in account | Body: `{"plan": "<slug>"}`. Status `awaiting_payment`. The price is fixed when the request is made. An account can have one open request at a time, and none while it has a current membership. |
 | `POST membership/requests/{id}/documents/` | The request's owner | Multipart field `file`: PDF, JPEG or PNG, up to 5 MB, at most 5 per request. The type is checked from the file content. |
-| `GET membership/me/` | Signed-in account | `isMember`, the current `subscription`, `member` (`member_number`, `digital_id`, `status`, or `null` before the first approval), and the account's `requests`. |
+| `GET membership/me/` | Signed-in account | `isMember` (true only while a subscription is current; the member role can't be assigned by hand), the current `subscription`, `member` (`member_number`, `digital_id`, `status`, or `null` before the first approval), and the account's `requests`. |
+| `GET membership/me/profile/` | Signed-in account | The caller's own profile (ILMDAS-35), read-only: `account`, `isMember`, `member` (`member_number`, `digital_id`, `first_name`, `last_name`, `email`, `phone`, `category`, `category_name`, `status`, `created_at`; `null` before the first approval, and kept after the subscription expires, when `isMember` is `false`), current `subscription`, and `loans` (`active`, `history`; empty until circulation adds loans). It takes no member id and ignores any in the query string. Sent with `Cache-Control: no-store`. Other methods return `405`. |
 
 ## Staff approval queue (librarian, manager, system administrator)
 
@@ -77,7 +78,7 @@ audited.
 |---|---|---|
 | `GET membership/manage/requests/?status=` | | Default `awaiting_approval`. The other statuses are `awaiting_payment`, `approved` and `rejected`. |
 | `POST membership/manage/requests/{id}/payment/` | `method` (`cash`, `bank_transfer`, `telebirr`, `cbe_birr`, `card`, `other`), `reference` | Records the payment by hand. Status becomes `awaiting_approval`. |
-| `POST membership/manage/requests/{id}/approve/` | | Needs a recorded payment, plus at least one document if the plan requires documents. Starts the subscription, grants `member`, and creates or renews the member record. |
+| `POST membership/manage/requests/{id}/approve/` | | Needs a recorded payment, plus at least one document if the plan requires documents. Starts the subscription, grants `member`, and creates or renews the member record. Staff can't approve their own request (`403`); another approver must. |
 | `POST membership/manage/requests/{id}/reject/` | `reason` | The account stays a guest. If the request was already paid, refunds follow ILMDAS-118. |
 
 The payment providers (Telebirr, CBE Birr and cards, ILMDAS-544 to 546) will call `apps.membership.services.record_payment` from their verified callbacks. That is the same function that staff use today.

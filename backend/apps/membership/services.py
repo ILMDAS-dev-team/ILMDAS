@@ -3,8 +3,8 @@
 Views stay thin and call these functions. Membership itself is the current
 subscription (see ``User.is_member``), so it ends the moment the period is over.
 Approval also grants the member role, marked ``source=membership``, for role lists
-and display; expiry removes that assignment. A member role an administrator assigned
-by hand (``source=manual``) is never removed here.
+and display; expiry removes that assignment. The member role can't be assigned or
+removed by hand (ILMDAS-32).
 
 Payment is recorded by staff for now (cash, bank transfer, or a reference from
 another channel). ``record_payment`` is the single entry point for "this request is
@@ -23,7 +23,7 @@ from django.core.files.uploadedfile import UploadedFile
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.accounts.constants import ROLE_MEMBER
 from apps.accounts.models import Role, UserRole
@@ -233,6 +233,9 @@ def approve(membership_request: MembershipRequest, *, actor: Any, request: Any =
             .select_related("plan", "user")
             .get(pk=membership_request.pk)
         )
+        # Separation of duties: staff who subscribe need another approver.
+        if locked.user_id == actor.pk:
+            raise PermissionDenied("You can't approve your own membership request.")
         if locked.status != MembershipRequest.Status.AWAITING_APPROVAL:
             raise Conflict("Only a paid request that is awaiting approval can be approved.")
         if locked.plan.requires_documents:
@@ -252,7 +255,8 @@ def approve(membership_request: MembershipRequest, *, actor: Any, request: Any =
             ends_at=add_months(now, locked.plan.duration_months),
         )
         member_role = Role.objects.get(code=ROLE_MEMBER)
-        # A member role assigned by hand is kept as it is (and keeps its source).
+        # get_or_create: the role from a lapsed subscription may still be held if the
+        # expiry job has not run yet.
         UserRole.objects.get_or_create(
             user=locked.user,
             role=member_role,

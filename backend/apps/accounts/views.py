@@ -145,9 +145,9 @@ class UserRoleRemoveView(APIView):
         role = get_object_or_404(Role, code=role_code)
         assignment = UserRole.objects.filter(user=target_user, role=role)
 
-        # A member role from an approved subscription ends with the subscription
-        # (expire_memberships). A leftover hand-assigned one may still be removed.
-        if assignment.filter(role__code=ROLE_MEMBER, source=UserRole.Source.MEMBERSHIP).exists():
+        # The member role comes only from an approved subscription and ends with it
+        # (expire_memberships), so it is never removed by hand (ILMDAS-32).
+        if role.code == ROLE_MEMBER and assignment.exists():
             raise Conflict(
                 "This member role comes from a subscription and ends when the subscription expires."
             )
