@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import logging
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
-from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.conf import settings
+from django.contrib.auth import (
+    authenticate,
+    get_user_model,
+    login,
+    logout,
+    update_session_auth_hash,
+)
 from django.db import IntegrityError, transaction
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
@@ -22,6 +29,13 @@ from rest_framework.views import APIView
 from apps.accounts.constants import ROLE_MEMBER, ROLE_SYSTEM_ADMINISTRATOR
 from apps.accounts.emails import send_email_verification, send_staff_invite
 from apps.accounts.models import Role, UserAccountStatus, UserRole
+from apps.accounts.password_reset import (
+    complete_password_reset,
+    invalidate_password_reset_tokens,
+    issue_password_reset_token,
+    queue_password_reset_email,
+    send_password_reset_email,
+)
 from apps.accounts.permissions import HasRole
 from apps.accounts.serializers import (
     DUPLICATE_ACCOUNT_MESSAGE,
@@ -29,6 +43,9 @@ from apps.accounts.serializers import (
     AccountLinkSerializer,
     AssignRoleSerializer,
     LoginSerializer,
+    PasswordChangeSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
     RegistrationSerializer,
     ResendVerificationSerializer,
     RoleSerializer,
@@ -44,8 +61,15 @@ from apps.accounts.tokens import (
 )
 from apps.audit.models import AuditOutcome, record_audit_event
 from apps.core.exceptions import Conflict, InvalidCredentials, ServiceUnavailable
+from apps.notifications.models import NotificationStatus
 
-from .throttling import LoginRateThrottle, RegistrationRateThrottle
+from .throttling import (
+    LoginRateThrottle,
+    PasswordChangeRateThrottle,
+    PasswordResetConfirmRateThrottle,
+    PasswordResetRateThrottle,
+    RegistrationRateThrottle,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -566,3 +590,179 @@ class ResendVerificationView(AnonymousCsrfMixin, APIView):
         return Response(
             {"detail": "If a pending account uses this email, a new link has been sent."}
         )
+
+
+GENERIC_RESET_RESPONSE = "If an account exists for that address, a reset link has been sent."
+INVALID_RESET_LINK = "This reset link is invalid or has expired. Request a new one."
+
+
+def _password_reset_response(*, account_exists: bool, delivery: str | None = None) -> Response:
+    """Keep the response enumeration-safe unless development explicitly opts in."""
+    payload: dict[str, object] = {"detail": GENERIC_RESET_RESPONSE}
+    if settings.PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS:
+        payload["account_exists"] = account_exists
+        if delivery is not None:
+            payload["delivery"] = delivery
+    return Response(payload)
+
+
+# Password reset views (ILMDAS-30 / FR-SEC-002, FR-SEC-004)
+
+
+class PasswordResetRequestView(APIView):
+    """Start a reset; development may optionally reveal whether an active account exists."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [PasswordResetRateThrottle]
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        # DRF skips CSRF for anonymous requests; enforce it for this public POST too.
+        SessionAuthentication().enforce_csrf(request)
+
+    def post(self, request):
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"].strip()
+
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        if user is None or not user.email:
+            record_audit_event(
+                action="auth.password_reset.requested",
+                actor=email,
+                object_type="user",
+                object_id=email,
+                details={"account_found": False},
+                request=request,
+                outcome=AuditOutcome.FAILURE,
+            )
+            return _password_reset_response(account_exists=False)
+
+        background = getattr(settings, "NOTIFICATION_EMAIL_BACKGROUND", False)
+        if background:
+            # Issue the token and send in the worker so the known-address path does
+            # the same request-time work as the unknown-address path (ILMDAS-30).
+            queue_password_reset_email(user)
+            record_audit_event(
+                action="auth.password_reset.requested",
+                actor=user,
+                object_type="user",
+                object_id=str(user.id),
+                details={"account_found": True, "delivery": "queued"},
+                request=request,
+                outcome=AuditOutcome.SUCCESS,
+            )
+            return _password_reset_response(account_exists=True, delivery="queued")
+
+        _token, raw_token = issue_password_reset_token(user)
+        message = send_password_reset_email(user, raw_token)
+        if message.status != NotificationStatus.SENT:
+            # Nothing reached the user, so the link must not stay redeemable.
+            invalidate_password_reset_tokens(user)
+
+        delivered = message.status in (NotificationStatus.SENT, NotificationStatus.PENDING)
+        record_audit_event(
+            action="auth.password_reset.requested",
+            actor=user,
+            object_type="user",
+            object_id=str(user.id),
+            details={"account_found": True, "delivery": message.status},
+            request=request,
+            outcome=(AuditOutcome.SUCCESS if delivered else AuditOutcome.FAILURE),
+        )
+        return _password_reset_response(
+            account_exists=True,
+            delivery=message.status.value,
+        )
+
+
+class PasswordResetConfirmView(APIView):
+    """Redeem a one-time token and store the new password."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [PasswordResetConfirmRateThrottle]
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        SessionAuthentication().enforce_csrf(request)
+
+    def post(self, request):
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        if not serializer.is_valid():
+            if "token" in serializer.errors or "uid" in serializer.errors:
+                record_audit_event(
+                    action="auth.password_reset.failed",
+                    object_type="password_reset",
+                    details={"reason": "invalid_or_expired_token"},
+                    request=request,
+                    outcome=AuditOutcome.FAILURE,
+                )
+            raise ValidationError(serializer.errors)
+
+        reset_token = serializer.validated_data["reset_token"]
+        user = complete_password_reset(
+            reset_token.pk,
+            serializer.validated_data["new_password"],
+        )
+        if user is None:
+            record_audit_event(
+                action="auth.password_reset.failed",
+                object_type="password_reset",
+                details={"reason": "invalid_or_expired_token"},
+                request=request,
+                outcome=AuditOutcome.FAILURE,
+            )
+            raise ValidationError({"token": [INVALID_RESET_LINK]})
+
+        record_audit_event(
+            action="auth.password_reset.completed",
+            actor=user,
+            object_type="user",
+            object_id=str(user.id),
+            details={"via": "reset_link"},
+            request=request,
+        )
+        return Response({"detail": "Your password has been reset. Sign in with your new password."})
+
+
+class PasswordChangeView(APIView):
+    """Change a known password after checking the current one."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [PasswordChangeRateThrottle]
+
+    def post(self, request):
+        serializer = PasswordChangeSerializer(data=request.data, context={"request": request})
+        if not serializer.is_valid():
+            if "current_password" in serializer.errors:
+                record_audit_event(
+                    action="auth.password_change.failed",
+                    actor=request.user,
+                    object_type="user",
+                    object_id=str(request.user.id),
+                    details={"reason": "current_password_mismatch"},
+                    request=request,
+                    outcome=AuditOutcome.FAILURE,
+                )
+            raise ValidationError(serializer.errors)
+
+        user = request.user
+        with transaction.atomic():
+            user.set_password(serializer.validated_data["new_password"])
+            user.save(update_fields=["password", "updated_at"])
+            invalidate_password_reset_tokens(user)
+
+        # Keep this session signed in; other sessions are not silently trusted.
+        # Session hash update is best-effort: if it fails, the user simply needs
+        # to sign in again on this device.
+        with suppress(Exception):
+            update_session_auth_hash(request, user)
+        record_audit_event(
+            action="auth.password_changed",
+            actor=user,
+            object_type="user",
+            object_id=str(user.id),
+            details={"via": "profile"},
+            request=request,
+        )
+        return Response({"detail": "Your password has been changed."})

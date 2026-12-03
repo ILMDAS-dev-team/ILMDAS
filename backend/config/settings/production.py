@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-
 from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F403
@@ -16,7 +14,23 @@ DEBUG = False
 ENVIRONMENT = "production"
 
 # Real email delivery in production: SMTP unless EMAIL_BACKEND names another provider.
+# Base stays local-friendly (console backend, localhost:25, TLS off), so give the
+# production SMTP path its usual submission defaults when the environment is silent.
 EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND") or "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT") or "587")
+EMAIL_USE_TLS = (os.environ.get("EMAIL_USE_TLS") or "true").strip().lower() in (
+    "true",
+    "1",
+    "yes",
+)
+
+# Account enumeration must never be exposed in production, whatever the environment
+# variable says. The flag exists only for local password-reset testing.
+PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS = False
+
+# Reset email leaves the request in a worker thread, so a known address does not take
+# measurably longer than an unknown one.
+NOTIFICATION_EMAIL_BACKGROUND = True
 
 # SEC-05: HTTPS and cookie hardening
 SECURE_SSL_REDIRECT = True

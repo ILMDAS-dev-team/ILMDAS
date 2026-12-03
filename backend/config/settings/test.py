@@ -24,6 +24,16 @@ DATABASES = {
 S3_ENDPOINT_URL = os.environ.get("TEST_S3_ENDPOINT_URL", "")
 S3_BUCKET_NAME = os.environ.get("TEST_S3_BUCKET_NAME", "")
 ELASTICSEARCH_URL = os.environ.get("TEST_ELASTICSEARCH_URL", "")
+# Do not inherit live dev email/debug settings from the container environment.
+NOTIFICATION_EMAIL_PROVIDER = ""
+NOTIFICATION_EMAIL_BACKGROUND = False
+EMAIL_HOST = ""
+EMAIL_HOST_USER = ""
+EMAIL_HOST_PASSWORD = ""
+BREVO_API_KEY = ""
+ANYMAIL = {"BREVO_API_KEY": ""}
+DEFAULT_FROM_EMAIL = ""
+PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS = False
 REST_FRAMEWORK = {
     **REST_FRAMEWORK,
     "DEFAULT_THROTTLE_RATES": {
@@ -32,6 +42,9 @@ REST_FRAMEWORK = {
         "login": "1000/minute",
         "upload": "1000/minute",
         "registration": "1000/minute",
+        "password_reset": "1000/minute",
+        "password_reset_confirm": "1000/minute",
+        "password_change": "1000/minute",
     },
 }
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"

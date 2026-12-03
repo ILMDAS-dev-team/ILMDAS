@@ -43,7 +43,8 @@ ilmdas/
 │   ├── ILMDAS_Team_CI-CD.md
 │   ├── ILMDAS_Setup_Verification_Guide.md
 │   ├── ILMDAS_Tech_Lead_Env_Setup.md
-│   └── ILMDAS_Public_Homepage.md
+│   ├── ILMDAS_Public_Homepage.md
+│   └── ILMDAS_SRS_Status.md
 ├── .github/workflows/ci-cd.yml
 ├── codecov.yml
 ├── CONTRIBUTING.md
@@ -136,6 +137,7 @@ Continuous integration runs lint plus unit/coverage gates (backend coverage 80%,
 | [docs/ILMDAS_Setup_Verification_Guide.md](docs/ILMDAS_Setup_Verification_Guide.md) | Tech-lead checklist to prove stack + CI gates |
 | [docs/ILMDAS_Team_CI-CD.md](docs/ILMDAS_Team_CI-CD.md) | Branches, CI jobs, pre-PR commands |
 | [docs/ILMDAS_Tech_Lead_Env_Setup.md](docs/ILMDAS_Tech_Lead_Env_Setup.md) | Deploy stub (no servers/jobs yet) |
+| [docs/ILMDAS_SRS_Status.md](docs/ILMDAS_SRS_Status.md) | Notification requirement status and the SMS backlog item |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | PR target, API error shape, checklist |
 
 ## Backend apps
