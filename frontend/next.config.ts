@@ -9,6 +9,15 @@ const nextConfig: NextConfig = {
     // Query strings such as ?next= are carried over.
     return [{ source: "/sign-in", destination: "/login", permanent: false }]
   },
+  async headers() {
+    return [
+      {
+        // The reset link carries a one-time token in its query string.
+        source: "/reset-password",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+    ]
+  },
 }
 
 export default nextConfig

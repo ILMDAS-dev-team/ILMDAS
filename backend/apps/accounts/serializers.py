@@ -7,8 +7,9 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
-from apps.accounts.constants import STAFF_ROLE_CODES
+from apps.accounts.constants import ROLE_GUEST, ROLE_MEMBER, STAFF_ROLE_CODES
 from apps.accounts.models import Role, UserRole
+from apps.accounts.password_reset import find_password_reset_token
 
 User = get_user_model()
 
@@ -43,6 +44,16 @@ class AssignRoleSerializer(serializers.Serializer):
     role_code = serializers.SlugField(max_length=50)
 
     def validate_role_code(self, value):
+        # Membership comes only from an approved subscription, and every account gets
+        # guest when it is created, so neither role can be granted by hand (ILMDAS-32).
+        if value == ROLE_MEMBER:
+            raise serializers.ValidationError(
+                "Membership comes from an approved subscription and can't be assigned by hand."
+            )
+        if value == ROLE_GUEST:
+            raise serializers.ValidationError(
+                "Every account gets the guest role when it is created; it can't be assigned by hand."
+            )
         if not Role.objects.filter(code=value).exists():
             raise serializers.ValidationError(f"Role with code '{value}' does not exist.")
         return value
@@ -73,6 +84,79 @@ class UserSummarySerializer(serializers.ModelSerializer):
 class LoginSerializer(serializers.Serializer):
     username = serializers.CharField()
     password = serializers.CharField(write_only=True)
+
+
+# Password reset serializers (ILMDAS-30 / FR-SEC-002, FR-SEC-004)
+
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    """Ask for a reset link. The response is the same for known and unknown addresses."""
+
+    email = serializers.EmailField()
+
+
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    """Redeem a one-time link and choose a new password."""
+
+    uid = serializers.CharField(max_length=64)
+    token = serializers.CharField(max_length=128, trim_whitespace=False)
+    new_password = serializers.CharField(
+        max_length=128,
+        trim_whitespace=False,
+        write_only=True,
+    )
+
+    def validate(self, attrs):
+        reset_token = find_password_reset_token(attrs["uid"], attrs["token"])
+        if reset_token is None:
+            raise serializers.ValidationError(
+                {"token": ["This reset link is invalid or has expired. Request a new one."]}
+            )
+        _validate_new_password(attrs["new_password"], reset_token.user)
+        attrs["reset_token"] = reset_token
+        return attrs
+
+
+class PasswordChangeSerializer(serializers.Serializer):
+    """Change a known password after proving the current one."""
+
+    current_password = serializers.CharField(
+        max_length=128,
+        trim_whitespace=False,
+        write_only=True,
+    )
+    new_password = serializers.CharField(
+        max_length=128,
+        trim_whitespace=False,
+        write_only=True,
+    )
+
+    def validate(self, attrs):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is None or not user.is_authenticated:
+            raise serializers.ValidationError(
+                {"current_password": ["Sign in to change your password."]}
+            )
+
+        if not user.check_password(attrs["current_password"]):
+            raise serializers.ValidationError(
+                {"current_password": ["Current password is not correct."]}
+            )
+        if attrs["current_password"] == attrs["new_password"]:
+            raise serializers.ValidationError(
+                {"new_password": ["Choose a password different from your current one."]}
+            )
+
+        _validate_new_password(attrs["new_password"], user)
+        return attrs
+
+
+def _validate_new_password(password: str, user) -> None:
+    try:
+        validate_password(password, user=user)
+    except DjangoValidationError as exc:
+        raise serializers.ValidationError({"new_password": list(exc.messages)}) from exc
 
 
 class UserProfileSerializer(serializers.ModelSerializer):

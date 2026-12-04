@@ -17,7 +17,6 @@ from .constants import (
     ROLE_DIGITAL_ARCHIVIST,
     ROLE_GUEST,
     ROLE_LIBRARIAN,
-    ROLE_MEMBER,
     ROLE_NAMES,
     ROLE_SYSTEM_ADMINISTRATOR,
 )
@@ -158,16 +157,14 @@ class User(AbstractUser):
 
     @property
     def is_member(self) -> bool:
-        """A current membership, or a member role an administrator assigned by hand.
+        """A current membership: the only way to become a member (ILMDAS-32).
 
-        The role an approval grants is not enough on its own: once the subscription's
-        period is over the account stops being a member at once, even before the
-        expiry job removes that role.
+        The member role is not checked: once the subscription's period is over the
+        account stops being a member at once, even before the expiry job removes
+        that role.
         """
         if not self.pk:
             return False
-        if self.user_roles.filter(role__code=ROLE_MEMBER, source=UserRole.Source.MANUAL).exists():
-            return True
         now = timezone.now()
         return self.subscriptions.filter(
             expired_at__isnull=True, starts_at__lte=now, ends_at__gt=now
@@ -251,6 +248,36 @@ class User(AbstractUser):
             guest = Role.objects.filter(code=ROLE_GUEST).first()
             if guest is not None:
                 UserRole.objects.get_or_create(user=self, role=guest)
+
+
+class PasswordResetToken(models.Model):
+    """A single-use password-reset secret (FR-SEC-002).
+
+    Only the SHA-256 digest is stored, so a database read cannot recover a usable
+    link. Expiry is checked when the token is redeemed.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="password_reset_tokens",
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    used_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["user", "used_at", "expires_at"],
+                name="accounts_pa_user_id_3d587d_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"reset token for {self.user} (used={self.used_at is not None})"
 
 
 UserAccount = User
