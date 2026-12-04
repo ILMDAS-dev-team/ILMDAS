@@ -9,9 +9,11 @@ import {
   fetchResource,
   fetchResources,
   publishResource,
+  retryResourceIndex,
   updateResource,
   type AccessLevel,
   type CatalogueMetadata,
+  type IndexStatus,
   type Resource,
   type ResourceInput,
   type ResourceStatus,
@@ -92,6 +94,17 @@ function formatTimestamp(value: string | null): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
 }
 
+const INDEX_STATUS_LABELS: Record<IndexStatus, string> = {
+  not_indexed: "Not indexed",
+  indexed: "Indexed",
+  failed: "Indexing failed",
+}
+
+function indexStatusLabel(resource: Resource | null): string {
+  if (!resource) return "Not indexed"
+  return resource.index_status_label || INDEX_STATUS_LABELS[resource.index_status]
+}
+
 export function ResourceRegistry() {
   const [resources, setResources] = useState<Resource[] | null>(null)
   const [metadata, setMetadata] = useState<CatalogueMetadata>(DEFAULT_METADATA)
@@ -101,7 +114,12 @@ export function ResourceRegistry() {
   const [editingIdentifier, setEditingIdentifier] = useState<string | null>(null)
   const [editingStatus, setEditingStatus] = useState<ResourceStatus>("draft")
   const [editingCreatedBy, setEditingCreatedBy] = useState<string | null>(null)
+  const [editingUpdatedBy, setEditingUpdatedBy] = useState<string | null>(null)
   const [editingUpdatedAt, setEditingUpdatedAt] = useState<string | null>(null)
+  const [editingIndexStatus, setEditingIndexStatus] = useState<IndexStatus>("not_indexed")
+  const [editingIndexError, setEditingIndexError] = useState("")
+  const [editingIndexedAt, setEditingIndexedAt] = useState<string | null>(null)
+  const [retryingIndex, setRetryingIndex] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -155,7 +173,11 @@ export function ResourceRegistry() {
     setEditingIdentifier(null)
     setEditingStatus("draft")
     setEditingCreatedBy(null)
+    setEditingUpdatedBy(null)
     setEditingUpdatedAt(null)
+    setEditingIndexStatus("not_indexed")
+    setEditingIndexError("")
+    setEditingIndexedAt(null)
     setDraft(EMPTY_DRAFT)
     setBaseline(snapshot(EMPTY_DRAFT))
     setFieldErrors({})
@@ -181,7 +203,11 @@ export function ResourceRegistry() {
     setEditingIdentifier(resource.identifier)
     setEditingStatus(resource.status)
     setEditingCreatedBy(resource.created_by_name)
+    setEditingUpdatedBy(resource.updated_by_name)
     setEditingUpdatedAt(resource.updated_at)
+    setEditingIndexStatus(resource.index_status)
+    setEditingIndexError(resource.index_error)
+    setEditingIndexedAt(resource.indexed_at)
     setDraft(next)
     setBaseline(snapshot(next))
     setFieldErrors({})
@@ -292,7 +318,25 @@ export function ResourceRegistry() {
     }
   }
 
-  const busy = saving || publishing
+  async function onRetryIndex() {
+    if (editingId === null) return
+    setRetryingIndex(true)
+    setError(null)
+    try {
+      const updated = await retryResourceIndex(editingId)
+      applyLoaded(updated)
+      if (updated.index_status === "indexed") {
+        setSuccess({ resource: updated, updated: true })
+      }
+      await load()
+    } catch (caught) {
+      setError(errorMessage(caught, "The search index could not be updated."))
+    } finally {
+      setRetryingIndex(false)
+    }
+  }
+
+  const busy = saving || publishing || retryingIndex
   const formName = editingId === null ? "New resource" : "Edit resource"
   const currentStep =
     editingId === null ? "New resource" : `Edit ${draft.title.trim() || "resource"}`
@@ -353,6 +397,23 @@ export function ResourceRegistry() {
       {error ? (
         <div className="catalogue-alert catalogue-alert-error" role="alert">
           {error}
+        </div>
+      ) : null}
+
+      {editingId !== null && editingIndexStatus === "failed" ? (
+        <div className="catalogue-alert catalogue-alert-warning" role="alert">
+          <div>
+            <strong>Saved, but search indexing failed.</strong> The catalogue record is safe in the
+            database and remains the authority. {editingIndexError ? editingIndexError : null}
+          </div>
+          <button
+            type="button"
+            className="catalogue-btn catalogue-btn-small catalogue-btn-outline"
+            onClick={() => void onRetryIndex()}
+            disabled={busy}
+          >
+            {retryingIndex ? "Retrying…" : "Retry indexing"}
+          </button>
         </div>
       ) : null}
 
@@ -617,8 +678,25 @@ export function ResourceRegistry() {
                 <dd>{editingCreatedBy ?? (editingId === null ? "You" : "Unknown")}</dd>
               </div>
               <div>
+                <dt>Last changed by</dt>
+                <dd>{editingUpdatedBy ?? editingCreatedBy ?? "—"}</dd>
+              </div>
+              <div>
                 <dt>Last saved</dt>
                 <dd>{formatTimestamp(editingUpdatedAt)}</dd>
+              </div>
+              <div>
+                <dt>Search index</dt>
+                <dd>
+                  <span className={`catalogue-index catalogue-index-${editingIndexStatus}`}>
+                    {editingId === null ? "Not indexed" : INDEX_STATUS_LABELS[editingIndexStatus]}
+                  </span>
+                  {editingIndexStatus === "indexed" ? (
+                    <span className="catalogue-index-time">
+                      {formatTimestamp(editingIndexedAt)}
+                    </span>
+                  ) : null}
+                </dd>
               </div>
             </dl>
             {editingId !== null && editingStatus === "draft" ? (
@@ -675,6 +753,7 @@ export function ResourceRegistry() {
                   <th scope="col">Type</th>
                   <th scope="col">Published</th>
                   <th scope="col">Status</th>
+                  <th scope="col">Search index</th>
                   <th scope="col">Access</th>
                   <th scope="col">Actions</th>
                 </tr>
@@ -692,6 +771,14 @@ export function ResourceRegistry() {
                     <td>
                       <span className={`catalogue-status catalogue-status-${resource.status}`}>
                         {resource.status_label || resource.status}
+                      </span>
+                    </td>
+                    <td>
+                      <span
+                        className={`catalogue-index catalogue-index-${resource.index_status}`}
+                        title={resource.index_error || undefined}
+                      >
+                        {indexStatusLabel(resource)}
                       </span>
                     </td>
                     <td>{resource.access_level_label || resource.access_level}</td>
