@@ -94,12 +94,6 @@ curl http://localhost:8010/api/v1/health/
 
 A reachable database, search node, and bucket return `"status": "ok"`. A stopped service returns HTTP 503 and `"status": "failed"`.
 
-The catalogue search index is derived from PostgreSQL. Rebuild it from the approved rows at any time:
-
-```powershell
-docker compose -f docker-compose.dev.yml exec backend python manage.py rebuild_catalogue_index
-```
-
 ### 3. Install and run the web app
 
 In a second terminal:
