@@ -454,7 +454,10 @@ def test_change_password_rejects_a_wrong_current_password(api_client, user):
 
     response = api_client.post(
         "/api/v1/auth/password/change/",
-        {"current_password": "wrong-secret", "new_password": NEW_PASSWORD},
+        {
+            "current_password": "wrong-secret",  # pragma: allowlist secret
+            "new_password": NEW_PASSWORD,
+        },
         format="json",
     )
 
@@ -475,7 +478,10 @@ def test_change_password_is_throttled(api_client, user, monkeypatch):
     for _ in range(2):
         response = api_client.post(
             "/api/v1/auth/password/change/",
-            {"current_password": "wrong-secret", "new_password": NEW_PASSWORD},
+            {
+                "current_password": "wrong-secret",  # pragma: allowlist secret
+                "new_password": NEW_PASSWORD,
+            },
             format="json",
         )
         assert response.status_code == 400
