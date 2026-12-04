@@ -2506,20 +2506,6 @@ textarea:focus-visible {
   color: #991b1b;
 }
 
-.catalogue-alert-warning {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  border-color: #f5c76b;
-  background: #fffbeb;
-  color: #92400e;
-}
-
-.catalogue-alert-warning > div {
-  flex: 1;
-}
-
 .catalogue-list-card {
   margin-top: 0.5rem;
 }
@@ -2598,37 +2584,6 @@ textarea:focus-visible {
 .catalogue-status-published {
   background: #d1fae5;
   color: #065f46;
-}
-
-.catalogue-index {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.2rem 0.55rem;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.catalogue-index-not_indexed {
-  background: #f1f5f9;
-  color: #475569;
-}
-
-.catalogue-index-indexed {
-  background: #d1fae5;
-  color: #065f46;
-}
-
-.catalogue-index-failed {
-  background: #fee2e2;
-  color: #991b1b;
-}
-
-.catalogue-index-time {
-  margin-left: 0.5rem;
-  color: var(--staff-muted);
-  font-size: 0.75rem;
 }
 
 .catalogue-modal-overlay {
