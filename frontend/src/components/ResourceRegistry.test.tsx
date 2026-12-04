@@ -11,6 +11,7 @@ jest.mock("@/lib/catalogue", () => ({
   createResource: jest.fn(),
   updateResource: jest.fn(),
   publishResource: jest.fn(),
+  retryResourceIndex: jest.fn(),
 }))
 
 import {
@@ -19,6 +20,7 @@ import {
   fetchResource,
   fetchResources,
   publishResource,
+  retryResourceIndex,
   updateResource,
 } from "@/lib/catalogue"
 
@@ -41,8 +43,15 @@ const resource: Resource = {
   status: "draft",
   status_label: "Draft",
   published_at: null,
+  index_status: "not_indexed",
+  index_status_label: "Not indexed",
+  index_error: "",
+  indexed_at: null,
+  last_index_attempt_at: null,
   created_by: 1,
   created_by_name: "lib1",
+  updated_by: 1,
+  updated_by_name: "lib1",
   created_at: "2026-12-01T09:00:00Z",
   updated_at: "2026-12-01T09:00:00Z",
 }
@@ -251,6 +260,40 @@ test("the Create e-book shortcut starts a fresh form", async () => {
   fireEvent.click(within(dialog).getByRole("button", { name: "Discard changes" }))
 
   expect(await screen.findByRole("form", { name: "New resource" })).toBeInTheDocument()
+})
+
+test("an indexing failure is visible on the saved record and can be retried", async () => {
+  const failed: Resource = {
+    ...published,
+    index_status: "failed",
+    index_status_label: "Indexing failed",
+    index_error: "Search node is unreachable.",
+    indexed_at: null,
+    last_index_attempt_at: "2026-12-02T10:01:00Z",
+  }
+  ;(fetchResources as jest.Mock).mockResolvedValue([failed])
+  ;(fetchResource as jest.Mock).mockResolvedValue(failed)
+  ;(retryResourceIndex as jest.Mock).mockResolvedValue({
+    ...failed,
+    index_status: "indexed",
+    index_status_label: "Indexed",
+    index_error: "",
+    indexed_at: "2026-12-02T10:02:00Z",
+  })
+  render(<ResourceRegistry />)
+
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+  expect(await screen.findByText(/Saved, but search indexing failed/)).toBeInTheDocument()
+  const details = screen.getByRole("complementary", { name: "Resource details" })
+  expect(within(details).getByText("Indexing failed")).toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry indexing" }))
+
+  await waitFor(() => expect(retryResourceIndex).toHaveBeenCalledWith(7))
+  expect(within(details).getByText("Indexed")).toBeInTheDocument()
+  await waitFor(() =>
+    expect(screen.queryByText(/Saved, but search indexing failed/)).not.toBeInTheDocument()
+  )
 })
 
 test("the list shows the identifier, metadata and status", async () => {

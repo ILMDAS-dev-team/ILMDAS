@@ -325,15 +325,37 @@ class CatalogueIndexView(APIView):
     required_role = ROLE_SYSTEM_ADMINISTRATOR
 
     def post(self, request):
-        CatalogueIndex().rebuild()
+        # Local import keeps ``core`` independent of catalogue model loading.
+        from apps.catalogue.indexing import rebuild_index
+
+        try:
+            documents = rebuild_index()
+        except Exception:
+            record_audit_event(
+                action="search.index.rebuild.failed",
+                actor=request.user,
+                object_type="CatalogueIndex",
+                object_id=CatalogueIndex().index_name,
+                request=request,
+                outcome="failure",
+            )
+            raise
         record_audit_event(
             action="search.index.rebuild",
             actor=request.user,
             object_type="CatalogueIndex",
             object_id=CatalogueIndex().index_name,
+            details={"documents": documents},
             request=request,
         )
-        return Response({"index": CatalogueIndex().index_name, "status": "rebuilt"}, status=201)
+        return Response(
+            {
+                "index": CatalogueIndex().index_name,
+                "status": "rebuilt",
+                "documents": documents,
+            },
+            status=201,
+        )
 
     def delete(self, request):
         CatalogueIndex().delete()
