@@ -44,6 +44,15 @@ test("staff layout sends visitors without a staff session to login", () => {
   expect(layout.includes('redirect("/login?next=/staff")')).toBe(true)
 })
 
+test("staff shell offers catalogue managers one create e-book shortcut", () => {
+  const layout = read("src/app/(staff)/staff/layout.tsx")
+  expect(layout.includes("Create e-book")).toBe(true)
+  expect(layout.includes("ROLE_LIBRARIAN")).toBe(true)
+  expect(layout.includes("ROLE_DIGITAL_ARCHIVIST")).toBe(true)
+  expect(layout.includes("ROLE_SYSTEM_ADMINISTRATOR")).toBe(true)
+  expect(layout.includes("hasAnyRole(user, EBOOK_CREATOR_ROLES)")).toBe(true)
+})
+
 test("shells fit a 360px viewport and a desktop width", () => {
   const css = read("src/app/globals.css")
   expect(css.includes("width: 100%")).toBe(true)
@@ -55,5 +64,5 @@ test("shells fit a 360px viewport and a desktop width", () => {
   const publicLayout = read("src/app/(public)/layout.tsx")
   const staffLayout = read("src/app/(staff)/staff/layout.tsx")
   expect(publicLayout.includes('className="shell"')).toBe(true)
-  expect(staffLayout.includes('className="shell"')).toBe(true)
+  expect(staffLayout.includes('className="shell staff-app"')).toBe(true)
 })

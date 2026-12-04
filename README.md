@@ -146,7 +146,7 @@ Continuous integration runs lint plus unit/coverage gates (backend coverage 80%,
 |---|---|
 | `core` | Health, shared API errors, object references, search index, IIIF client |
 | `accounts` | Package reserved for accounts and roles |
-| `catalogue` | Package reserved for bibliographic records |
+| `catalogue` | Catalogue resource records and the staff catalogue workspace (e-books in focus) |
 | `circulation` | Package reserved for loans and returns |
 | `archive` | Package reserved for digital objects |
 | `publishing` | Package reserved for the journal |
