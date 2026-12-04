@@ -59,13 +59,13 @@ const strings: Record<LanguageCode, Record<string, string>> = {
     "resetConfirm.note": "Use at least 12 characters. The link is time-limited and works once.",
     "resetConfirm.incompleteTitle": "This reset link is incomplete",
     "resetConfirm.requestNew": "Request a new link",
-    "resetConfirm.newPasswordLabel": "New password",
-    "resetConfirm.confirmPasswordLabel": "Confirm new password",
+    "resetConfirm.newPasswordLabel": "New password", // pragma: allowlist secret
+    "resetConfirm.confirmPasswordLabel": "Confirm new password", // pragma: allowlist secret
     "resetConfirm.submit": "Set new password",
     "resetConfirm.saving": "Saving…",
     "resetConfirm.successTitle": "Password updated",
     "resetConfirm.successBody": "Your password has been changed.",
-    "resetConfirm.error.newPasswordRequired": "Enter a new password.",
+    "resetConfirm.error.newPasswordRequired": "Enter a new password.", // pragma: allowlist secret
     "resetConfirm.error.confirmRequired": "Confirm your new password.",
     "resetConfirm.error.mismatch": "The two passwords do not match.",
     "resetConfirm.error.generic": "We could not reset the password. Try again.",
@@ -178,13 +178,13 @@ const strings: Record<LanguageCode, Record<string, string>> = {
       "Yoo xiqqaate qubee 12 fayyadami. Hidhaan yeroo daangeffamee fi al tokko qofa hojjeta.",
     "resetConfirm.incompleteTitle": "Hidhaan haaromsaa guutuu hin ta'e",
     "resetConfirm.requestNew": "Hidhaa haaraa gaafadhu",
-    "resetConfirm.newPasswordLabel": "Jecha darbii haaraa",
-    "resetConfirm.confirmPasswordLabel": "Jecha darbii haaraa mirkaneessi",
+    "resetConfirm.newPasswordLabel": "Jecha darbii haaraa", // pragma: allowlist secret
+    "resetConfirm.confirmPasswordLabel": "Jecha darbii haaraa mirkaneessi", // pragma: allowlist secret
     "resetConfirm.submit": "Jecha darbii haaraa kaa'i",
     "resetConfirm.saving": "Olkaa'aa jira…",
     "resetConfirm.successTitle": "Jechi darbii haaromfameera",
     "resetConfirm.successBody": "Jecha darbii kee jijjiirameera.",
-    "resetConfirm.error.newPasswordRequired": "Jecha darbii haaraa galchi.",
+    "resetConfirm.error.newPasswordRequired": "Jecha darbii haaraa galchi.", // pragma: allowlist secret
     "resetConfirm.error.confirmRequired": "Jecha darbii haaraa kee mirkaneessi.",
     "resetConfirm.error.mismatch": "Jechoonni darbii lamaan wal hin fakkaatan.",
     "resetConfirm.error.generic": "Jecha darbii haaromsuu hin dandeenye. Irra deebi'ii yaali.",

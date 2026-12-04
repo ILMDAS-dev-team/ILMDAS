@@ -43,7 +43,7 @@ test("confirms a reset with the uid, token and new password", async () => {
     body: JSON.stringify({
       uid: "uid-value",
       token: "token-value",
-      new_password: "Gadaa-Archive-2026!",
+      new_password: "Gadaa-Archive-2026!", // pragma: allowlist secret
     }),
   })
 })
@@ -57,8 +57,8 @@ test("changes a known password with both secrets", async () => {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-CSRFToken": "csrf-token" },
     body: JSON.stringify({
-      current_password: "Irreecha-Lib-2026!",
-      new_password: "Gadaa-Archive-2026!",
+      current_password: "Irreecha-Lib-2026!", // pragma: allowlist secret
+      new_password: "Gadaa-Archive-2026!", // pragma: allowlist secret
     }),
   })
 })
@@ -80,7 +80,7 @@ test("turns field errors into a typed error with the field message", async () =>
     name: "PasswordResetError",
     status: 400,
     message: "This password is too short.",
-    fieldErrors: { new_password: "This password is too short." },
+    fieldErrors: { new_password: "This password is too short." }, // pragma: allowlist secret
   } satisfies Partial<PasswordResetError>)
 })
 

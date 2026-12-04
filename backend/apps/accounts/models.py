@@ -200,8 +200,10 @@ class User(AbstractUser):
         self.save(update_fields=["status", "is_active", "updated_at"])
 
     def deactivate(self) -> None:
-        """Deactivate the user account."""
-        self.status = UserAccountStatus.INACTIVE
+        """Deactivate the user account.
+        Sets status to DEACTIVATED and disables the account.
+        """
+        self.status = UserAccountStatus.DEACTIVATED
         self.is_active = False
         self.save(update_fields=["status", "is_active", "updated_at"])
 

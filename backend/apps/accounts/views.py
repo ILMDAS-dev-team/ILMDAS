@@ -13,9 +13,13 @@ from django.contrib.auth import (
     logout,
     update_session_auth_hash,
 )
+from django.contrib.sessions.models import Session
 from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.http import Http404
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
@@ -308,6 +312,87 @@ class SessionView(APIView):
         data = UserProfileSerializer(request.user).data
         data["authenticated"] = True
         return Response(data)
+
+
+DISABLING_ACTIONS = {"suspend", "deactivate"}
+STATUS_PAST_TENSE = {
+    "activate": "activated",
+    "suspend": "suspended",
+    "deactivate": "deactivated",
+}
+
+
+def _revoke_user_sessions(user_id: int) -> None:
+    """Delete all active database sessions belonging to ``user_id``."""
+    target_id = str(user_id)
+    keys_to_delete = [
+        session.session_key
+        for session in Session.objects.filter(expire_date__gte=timezone.now()).iterator()
+        if session.get_decoded().get("_auth_user_id") == target_id
+    ]
+    if keys_to_delete:
+        Session.objects.filter(session_key__in=keys_to_delete).delete()
+
+
+class UserStatusChangeView(APIView):
+    """Change a user's account status (activate, suspend, deactivate)."""
+
+    permission_classes = [IsAuthenticated, HasRole]
+    required_role = ROLE_SYSTEM_ADMINISTRATOR
+
+    def post(self, request, user_id):
+        action = request.data.get("action")
+        if not isinstance(action, str) or action not in STATUS_PAST_TENSE:
+            return Response({"detail": "Invalid action."}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            # Lock the target user and active admins in pk order to avoid races/deadlocks
+            # when checking that at least one active system administrator remains.
+            active_admin_ids = User.objects.filter(is_active=True).filter(
+                Q(is_superuser=True) | Q(user_roles__role__code=ROLE_SYSTEM_ADMINISTRATOR)
+            )
+            locked_users = list(
+                User.objects.select_for_update()
+                .filter(Q(pk=user_id) | Q(pk__in=active_admin_ids))
+                .order_by("pk")
+            )
+            target_user = next((u for u in locked_users if u.pk == user_id), None)
+            if target_user is None:
+                raise Http404("No User matches the given query.")
+
+            if action in DISABLING_ACTIONS and target_user.is_administrator:
+                other_active_admins = any(
+                    u.pk != target_user.pk and u.is_active for u in locked_users
+                )
+                if not other_active_admins:
+                    raise Conflict("At least one active system administrator must remain.")
+
+            if action == "activate":
+                target_user.activate()
+            elif action == "suspend":
+                target_user.suspend()
+            elif action == "deactivate":
+                target_user.deactivate()
+
+            if action in DISABLING_ACTIONS:
+                _revoke_user_sessions(target_user.pk)
+
+            record_audit_event(
+                action=f"account.{action}",
+                actor=request.user,
+                object_type="user",
+                object_id=str(target_user.id),
+                details={"target_user": target_user.username, "status": target_user.status},
+                request=request,
+            )
+
+        return Response(
+            {
+                "detail": f"User {STATUS_PAST_TENSE[action]} successfully.",
+                "status": target_user.status,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 # Registration Views (ILMDAS-551, ILMDAS-552)
