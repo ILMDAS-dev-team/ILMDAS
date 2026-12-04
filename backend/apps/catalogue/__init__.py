@@ -1,1 +1,1 @@
-"""Catalogue app. Business workflows arrive in a later sprint."""
+"""Catalogue app: resource records and staff maintenance for ILMDAS-37."""
