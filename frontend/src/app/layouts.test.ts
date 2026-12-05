@@ -36,10 +36,20 @@ test("staff layout sends visitors without a staff session to login", () => {
   expect(layout.includes("isStaff(user)")).toBe(true)
   // Signed in without a staff role: denied in place, not sent back to login (no loop)
   expect(layout.includes("<AccessDenied />")).toBe(true)
-  // Audit log link is admin-only, like Administration
-  expect(layout.includes('"/staff/administration", "/staff/audit"')).toBe(true)
-  // Staff registration is admin-only too (ILMDAS-551)
-  expect(layout.includes('"/staff/audit", "/staff/accounts"])')).toBe(true)
+  // Admin-only links: Administration, the audit log, staff registration (ILMDAS-551)
+  // and member categories and statuses (ILMDAS-33)
+  const adminOnly = layout.slice(
+    layout.indexOf("const ADMIN_ONLY_LINKS"),
+    layout.indexOf("])", layout.indexOf("const ADMIN_ONLY_LINKS"))
+  )
+  for (const href of [
+    "/staff/administration",
+    "/staff/audit",
+    "/staff/accounts",
+    "/staff/membership/reference-data",
+  ]) {
+    expect(adminOnly.includes(`"${href}"`)).toBe(true)
+  }
   expect(layout.includes("if (!user) {")).toBe(true)
   expect(layout.includes('redirect("/login?next=/staff")')).toBe(true)
 })

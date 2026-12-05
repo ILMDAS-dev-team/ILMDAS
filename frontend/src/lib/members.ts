@@ -4,20 +4,14 @@
  * A member record is created when a paid membership request is approved; staff
  * cannot create one by hand. Staff view the register and maintain a member's
  * profile and status. The server generates the member number and digital ID, and
- * the category follows the approved plan.
+ * the category follows the approved plan's category. Categories and statuses are
+ * reference data kept by a system administrator (ILMDAS-33).
  */
 
 import { getJson, sendJson } from "@/lib/apiErrors"
 
-export type MemberStatus = "active" | "suspended" | "inactive"
-
-export const MEMBER_STATUS_LABELS: Record<MemberStatus, string> = {
-  active: "Active",
-  suspended: "Suspended",
-  inactive: "Inactive",
-}
-
-export const MEMBER_STATUSES = Object.keys(MEMBER_STATUS_LABELS) as MemberStatus[]
+/** A member status code. Values are configurable (ILMDAS-33), so this is a string. */
+export type MemberStatus = string
 
 export type Member = {
   id: number
@@ -29,11 +23,15 @@ export type Member = {
   email: string
   /** Masked in list responses; full in the detail response. */
   phone: string
-  /** Membership plan slug used as the member category. */
+  /** Member category code. */
   category: string
-  /** Display name of the membership plan used as the member category. */
+  /** Member category display name. */
   category_name: string
   status: MemberStatus
+  /** Display name of the status. */
+  status_name: string
+  /** Whether the status counts as an active member. */
+  is_active_member: boolean
   /** The account that subscribed. */
   user: number
   created_at: string

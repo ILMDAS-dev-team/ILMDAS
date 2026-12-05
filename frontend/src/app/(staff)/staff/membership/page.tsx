@@ -1,6 +1,7 @@
 "use client"
 
 import { FormEvent, useCallback, useEffect, useState } from "react"
+import Link from "next/link"
 import { MemberRegistry } from "@/components/MemberRegistry"
 import { RequireRole } from "@/components/RequireRole"
 import { useAuth } from "@/context/AuthContext"
@@ -23,7 +24,14 @@ import {
   type RequestStatus,
   type StaffMembershipRequest,
 } from "@/lib/membership"
-import { hasAnyRole, ROLE_LIBRARIAN, ROLE_MANAGER, ROLE_SYSTEM_ADMINISTRATOR } from "@/lib/roles"
+import { fetchCategories, type MemberCategory } from "@/lib/referenceData"
+import {
+  hasAnyRole,
+  isSystemAdministrator,
+  ROLE_LIBRARIAN,
+  ROLE_MANAGER,
+  ROLE_SYSTEM_ADMINISTRATOR,
+} from "@/lib/roles"
 
 const APPROVER_ROLES = [ROLE_LIBRARIAN, ROLE_MANAGER, ROLE_SYSTEM_ADMINISTRATOR]
 const PLAN_MANAGER_ROLES = [ROLE_MANAGER, ROLE_SYSTEM_ADMINISTRATOR]
@@ -298,6 +306,7 @@ function RequestQueue() {
 type PlanDraft = {
   name: string
   slug: string
+  category: string
   price: string
   currency: "ETB" | "USD"
   duration_months: string
@@ -311,6 +320,7 @@ type PlanDraft = {
 const EMPTY_DRAFT: PlanDraft = {
   name: "",
   slug: "",
+  category: "",
   price: "",
   currency: "ETB",
   duration_months: "12",
@@ -325,6 +335,7 @@ function toDraft(plan: ManagedPlan): PlanDraft {
   return {
     name: plan.name,
     slug: plan.slug,
+    category: plan.category,
     price: plan.price,
     currency: plan.currency,
     duration_months: String(plan.duration_months),
@@ -346,6 +357,8 @@ function toInput(draft: PlanDraft): PlanInput {
 
 function PlanManager() {
   const [plans, setPlans] = useState<ManagedPlan[] | null>(null)
+  // Categories still in use, for the plan's category select (ILMDAS-33).
+  const [categories, setCategories] = useState<MemberCategory[]>([])
   const [draft, setDraft] = useState<PlanDraft>(EMPTY_DRAFT)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
@@ -363,6 +376,12 @@ function PlanManager() {
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    fetchCategories(true)
+      .then(setCategories)
+      .catch((caught) => setError(errorMessage(caught, "Could not load member categories.")))
+  }, [])
 
   function set<K extends keyof PlanDraft>(key: K, value: PlanDraft[K]) {
     setDraft((current) => ({ ...current, [key]: value }))
@@ -437,6 +456,7 @@ function PlanManager() {
           <thead>
             <tr>
               <th scope="col">Plan</th>
+              <th scope="col">Category</th>
               <th scope="col">Price</th>
               <th scope="col">Duration</th>
               <th scope="col">Documents</th>
@@ -448,10 +468,17 @@ function PlanManager() {
             {plans.map((plan) => (
               <tr key={plan.id}>
                 <td>{plan.name}</td>
+                <td>{plan.category_name || plan.category}</td>
                 <td>{plan.price_display}</td>
                 <td>{plan.duration_months} months</td>
                 <td>{plan.requires_documents ? "Required" : "Not needed"}</td>
-                <td>{plan.is_active ? "Active" : "Retired"}</td>
+                <td>
+                  {!plan.is_active
+                    ? "Retired"
+                    : plan.category_is_active === false
+                      ? "Hidden: category retired"
+                      : "Active"}
+                </td>
                 <td>
                   <button type="button" onClick={() => startEdit(plan)}>
                     Edit
@@ -470,6 +497,27 @@ function PlanManager() {
         <h3>{editingId === null ? "New plan" : `Edit ${draft.name}`}</h3>
         {input("name", "Name")}
         {input("slug", "Slug")}
+        <label>
+          Member category
+          <select
+            value={draft.category}
+            onChange={(event) => set("category", event.target.value)}
+            disabled={saving}
+            aria-invalid={fieldErrors.category ? true : undefined}
+          >
+            <option value="">Choose a category</option>
+            {draft.category && !categories.some((c) => c.code === draft.category) ? (
+              // The plan's category was retired, or the list is still loading.
+              <option value={draft.category}>{draft.category}</option>
+            ) : null}
+            {categories.map((category) => (
+              <option key={category.code} value={category.code}>
+                {category.name}
+              </option>
+            ))}
+          </select>
+          {fieldErrors.category ? <span role="alert">{fieldErrors.category}</span> : null}
+        </label>
         {input("price", "Price")}
         <label>
           Currency
@@ -536,6 +584,11 @@ function MembershipWorkspace() {
   return (
     <section>
       <h1>Membership</h1>
+      {isSystemAdministrator(user) ? (
+        <p>
+          <Link href="/staff/membership/reference-data">Manage member categories and statuses</Link>
+        </p>
+      ) : null}
       <MemberRegistry />
       <RequestQueue />
       {hasAnyRole(user, PLAN_MANAGER_ROLES) ? <PlanManager /> : null}

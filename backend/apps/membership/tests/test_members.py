@@ -21,18 +21,18 @@ from apps.audit.models import AuditRecord
 from apps.membership import services
 from apps.membership.models import (
     Member,
-    MembershipPlan,
     MembershipRequest,
     MembershipSubscription,
-    MemberStatus,
+    MemberStatusCode,
 )
+from apps.membership.testing import make_plan
 
 MEMBERS_URL = "/api/v1/membership/manage/members/"
 
 
 @pytest.fixture
 def plan(db):
-    return MembershipPlan.objects.create(
+    return make_plan(
         name="Standard",
         slug="standard",
         price=Decimal("250.00"),
@@ -44,7 +44,7 @@ def plan(db):
 
 @pytest.fixture
 def premium(db):
-    return MembershipPlan.objects.create(
+    return make_plan(
         name="Premium",
         slug="premium",
         price=Decimal("500.00"),
@@ -103,8 +103,8 @@ def test_approval_creates_the_member_with_generated_identifiers(guest, plan, lib
     assert member.user == guest
     assert member.member_number.startswith("MBR-")
     assert member.digital_id.startswith("DIG-")
-    assert member.category == plan
-    assert member.status == MemberStatus.ACTIVE
+    assert member.category == plan.category
+    assert member.status_id == MemberStatusCode.ACTIVE
     assert (member.first_name, member.last_name, member.email) == (
         "Chaltu",
         "Bekele",
@@ -176,14 +176,14 @@ def test_renewal_keeps_the_identifiers_and_follows_the_plan(guest, plan, premium
     first = _approve(guest, plan, librarian)
     _expire_all(guest)
     first.refresh_from_db()
-    assert first.status == MemberStatus.INACTIVE
+    assert first.status_id == MemberStatusCode.INACTIVE
 
     renewed = _approve(guest, premium, librarian)
     assert renewed.pk == first.pk
     assert renewed.member_number == first.member_number
     assert renewed.digital_id == first.digital_id
-    assert renewed.category == premium
-    assert renewed.status == MemberStatus.ACTIVE
+    assert renewed.category == premium.category
+    assert renewed.status_id == MemberStatusCode.ACTIVE
     assert Member.objects.count() == 1
     assert _actions()[-1] == "member.updated"
 
@@ -191,12 +191,12 @@ def test_renewal_keeps_the_identifiers_and_follows_the_plan(guest, plan, premium
 @pytest.mark.django_db
 def test_expiry_does_not_lift_a_suspension_and_renewal_keeps_it(guest, plan, librarian):
     member = _approve(guest, plan, librarian)
-    services.update_member(member, {"status": MemberStatus.SUSPENDED}, actor=librarian)
+    services.update_member(member, {"status": MemberStatusCode.SUSPENDED}, actor=librarian)
     _expire_all(guest)
     member.refresh_from_db()
-    assert member.status == MemberStatus.SUSPENDED
+    assert member.status_id == MemberStatusCode.SUSPENDED
 
-    assert _approve(guest, plan, librarian).status == MemberStatus.SUSPENDED
+    assert _approve(guest, plan, librarian).status_id == MemberStatusCode.SUSPENDED
 
 
 # ---- Updates and identifier stability ----
@@ -226,7 +226,7 @@ def test_update_changes_the_profile_but_not_identifiers_or_category(
     member.refresh_from_db()
     assert member.member_number.startswith("MBR-")
     assert member.digital_id.startswith("DIG-")
-    assert member.category == plan
+    assert member.category == plan.category
     updated = AuditRecord.objects.filter(action="member.updated").get()
     assert updated.details["fields"] == ["phone", "status"]
     # Contact details are not written to the audit trail.

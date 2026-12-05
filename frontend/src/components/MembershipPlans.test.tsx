@@ -19,6 +19,8 @@ const standard: Plan = {
   id: 1,
   name: "Standard",
   slug: "standard",
+  category: "general",
+  category_name: "General",
   description: "For most readers.",
   price: "250.00",
   currency: "ETB",
@@ -34,6 +36,8 @@ const researcher: Plan = {
   id: 2,
   name: "Researcher",
   slug: "researcher",
+  category: "researcher",
+  category_name: "Researcher",
   price_display: "ETB 1,250.00",
   duration_months: 6,
   restricted_archive_access: true,
@@ -156,4 +160,29 @@ test("shows the backend's conflict message", async () => {
 
   fireEvent.click((await screen.findAllByRole("button", { name: "Request this plan" }))[0])
   expect(await screen.findByRole("alert")).toHaveTextContent("already have a membership request")
+})
+
+test("a suspended member is told so and cannot request another plan", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: guest, loading: false })
+  ;(fetchMyMembership as jest.Mock).mockResolvedValue({
+    isMember: false,
+    subscription: { id: 1, plan: standard, starts_at: "2026-01-01", ends_at: "2027-01-01" },
+    member: {
+      member_number: "MBR-2026-000001",
+      digital_id: "DIG-1",
+      status: "suspended",
+      status_name: "Suspended",
+      is_active_member: false,
+    },
+    requests: [],
+  })
+  render(<MembershipPlans />)
+
+  expect(
+    await screen.findByText(/is suspended, so member services are not available/)
+  ).toBeInTheDocument()
+  expect(screen.queryByText(/You are a member on the/)).toBeNull()
+  for (const button of screen.queryAllByRole("button", { name: /request/i })) {
+    expect(button).toBeDisabled()
+  }
 })

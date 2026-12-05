@@ -20,15 +20,29 @@ from apps.audit.models import record_audit_event
 from apps.circulation import services as circulation
 
 from . import services
-from .constants import MEMBER_MANAGER_ROLES, MEMBERSHIP_APPROVER_ROLES, PLAN_MANAGER_ROLES
-from .models import Member, MembershipDocument, MembershipPlan, MembershipRequest
+from .constants import (
+    MEMBER_MANAGER_ROLES,
+    MEMBERSHIP_APPROVER_ROLES,
+    PLAN_MANAGER_ROLES,
+    REFERENCE_DATA_ROLES,
+)
+from .models import (
+    Member,
+    MemberCategory,
+    MembershipDocument,
+    MembershipPlan,
+    MembershipRequest,
+    MemberStatus,
+)
 from .serializers import (
     CreateRequestSerializer,
     DocumentSerializer,
+    MemberCategorySerializer,
     MemberListSerializer,
     MemberSelfSerializer,
     MemberSerializer,
     MembershipRequestSerializer,
+    MemberStatusSerializer,
     PlanManageSerializer,
     PublicPlanSerializer,
     RecordPaymentSerializer,
@@ -47,7 +61,8 @@ class PublicPlanListView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        plans = MembershipPlan.objects.filter(is_active=True)
+        plans = MembershipPlan.objects.filter(is_active=True, category__is_active=True)
+        plans = plans.select_related("category")
         return Response(PublicPlanSerializer(plans, many=True).data)
 
 
@@ -60,7 +75,7 @@ class PlanManageViewSet(
 ):
     """Staff create, edit and retire plans. Plans are retired, never deleted."""
 
-    queryset = MembershipPlan.objects.all()
+    queryset = MembershipPlan.objects.select_related("category")
     serializer_class = PlanManageSerializer
     permission_classes = [IsAuthenticated, HasRole]
     required_roles = PLAN_MANAGER_ROLES
@@ -87,6 +102,87 @@ class PlanManageViewSet(
             self._audit("membership.plan.retired", plan)
 
 
+# ---- Reference data: member categories and statuses (ILMDAS-33) ----
+
+
+class ReferenceDataViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Values a system administrator adds, edits and retires. Never deleted.
+
+    Staff who pick these values on other screens may read them: ``read_roles``.
+    ``?active=1`` lists only the values still in use.
+    """
+
+    permission_classes = [IsAuthenticated, HasRole]
+    read_roles: tuple[str, ...] = ()
+    audit_object_type = ""
+    audit_prefix = ""
+
+    @property
+    def required_roles(self) -> tuple[str, ...]:
+        if self.action in ("list", "retrieve"):
+            return (*REFERENCE_DATA_ROLES, *self.read_roles)
+        return REFERENCE_DATA_ROLES
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.request.query_params.get("active") in ("1", "true"):
+            queryset = queryset.filter(is_active=True)
+        return queryset
+
+    def _audit(self, action: str, value: Any, **details: Any) -> None:
+        record_audit_event(
+            action=f"{self.audit_prefix}.{action}",
+            actor=self.request.user,
+            object_type=self.audit_object_type,
+            object_id=str(value.pk),
+            details={"code": value.code, "name": value.name, **details},
+            request=self.request,
+        )
+
+    def perform_create(self, serializer):
+        self._audit("created", serializer.save())
+
+    def perform_update(self, serializer):
+        instance = serializer.instance
+        was_active = instance.is_active
+        changed = sorted(
+            field
+            for field, value in serializer.validated_data.items()
+            if getattr(instance, field) != value
+        )
+        value = serializer.save()
+        if changed:
+            self._audit("updated", value, fields=changed)
+        if was_active and not value.is_active:
+            self._audit("retired", value)
+
+
+class MemberCategoryManageViewSet(ReferenceDataViewSet):
+    """Member categories (FR-MEM-003). Plan managers read them for the plan form."""
+
+    queryset = MemberCategory.objects.all()
+    serializer_class = MemberCategorySerializer
+    read_roles = PLAN_MANAGER_ROLES
+    audit_object_type = "MemberCategory"
+    audit_prefix = "membership.category"
+
+
+class MemberStatusManageViewSet(ReferenceDataViewSet):
+    """Member statuses (FR-MEM-007). Member managers read them for the member form."""
+
+    queryset = MemberStatus.objects.all()
+    serializer_class = MemberStatusSerializer
+    read_roles = MEMBER_MANAGER_ROLES
+    audit_object_type = "MemberStatus"
+    audit_prefix = "membership.status"
+
+
 # ---- A guest's own membership (ILMDAS-554) ----
 
 
@@ -98,7 +194,7 @@ class MyMembershipView(APIView):
     def get(self, request):
         subscription = services.current_subscription(request.user)
         requests = MembershipRequest.objects.filter(user=request.user).prefetch_related("documents")
-        member = Member.objects.filter(user=request.user).first()
+        member = Member.objects.select_related("status").filter(user=request.user).first()
         return Response(
             {
                 "isMember": request.user.is_member,
@@ -107,7 +203,9 @@ class MyMembershipView(APIView):
                     {
                         "member_number": member.member_number,
                         "digital_id": member.digital_id,
-                        "status": member.status,
+                        "status": member.status_id,
+                        "status_name": member.status.name,
+                        "is_active_member": member.is_active_member,
                     }
                     if member
                     else None
@@ -129,7 +227,7 @@ class MyProfileView(APIView):
 
     def get(self, request):
         user = request.user
-        member = Member.objects.select_related("category").filter(user=user).first()
+        member = Member.objects.select_related("category", "status").filter(user=user).first()
         subscription = services.current_subscription(user)
         response = Response(
             {
@@ -300,7 +398,7 @@ class MemberManageViewSet(
     approved (see ``services.approve``).
     """
 
-    queryset = Member.objects.select_related("category", "user").all()
+    queryset = Member.objects.select_related("category", "status", "user").all()
     serializer_class = MemberSerializer
     permission_classes = [IsAuthenticated, HasRole]
     required_roles = MEMBER_MANAGER_ROLES

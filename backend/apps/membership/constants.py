@@ -7,6 +7,9 @@ from apps.accounts.constants import ROLE_LIBRARIAN, ROLE_MANAGER, ROLE_SYSTEM_AD
 # Who may create, edit and retire membership plans.
 PLAN_MANAGER_ROLES = (ROLE_SYSTEM_ADMINISTRATOR, ROLE_MANAGER)
 
+# Who may add, edit and retire member categories and statuses (ILMDAS-33).
+REFERENCE_DATA_ROLES = (ROLE_SYSTEM_ADMINISTRATOR,)
+
 # Who may record payments and approve or reject membership requests.
 MEMBERSHIP_APPROVER_ROLES = (ROLE_SYSTEM_ADMINISTRATOR, ROLE_MANAGER, ROLE_LIBRARIAN)
 

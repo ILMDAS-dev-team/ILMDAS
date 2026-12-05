@@ -19,6 +19,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.uploadedfile import UploadedFile
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -44,8 +45,10 @@ from .models import (
     MembershipPlan,
     MembershipRequest,
     MembershipSubscription,
-    MemberStatus,
+    MemberStatusCode,
 )
+
+RETIRED_CATEGORY_MESSAGE = "This plan's member category is retired."
 
 
 def add_months(moment: datetime, months: int) -> datetime:
@@ -86,7 +89,7 @@ def _audit(action: str, actor: Any, membership_request: MembershipRequest, reque
 
 def create_request(user: Any, plan: MembershipPlan, *, request: Any = None) -> MembershipRequest:
     """A guest asks for a plan. One open request per account at a time."""
-    if not plan.is_active:
+    if not plan.is_active or not plan.category.is_active:
         raise ValidationError({"plan": ["This plan is no longer available."]})
     if current_subscription(user) is not None:
         raise Conflict("You already have a current membership. Renewal is a separate step.")
@@ -230,7 +233,7 @@ def approve(membership_request: MembershipRequest, *, actor: Any, request: Any =
     with transaction.atomic():
         locked = (
             MembershipRequest.objects.select_for_update()
-            .select_related("plan", "user")
+            .select_related("plan__category", "user")
             .get(pk=membership_request.pk)
         )
         # Separation of duties: staff who subscribe need another approver.
@@ -238,6 +241,9 @@ def approve(membership_request: MembershipRequest, *, actor: Any, request: Any =
             raise PermissionDenied("You can't approve your own membership request.")
         if locked.status != MembershipRequest.Status.AWAITING_APPROVAL:
             raise Conflict("Only a paid request that is awaiting approval can be approved.")
+        # A member can't be given a retired category (ILMDAS-33).
+        if not locked.plan.category.is_active:
+            raise Conflict(RETIRED_CATEGORY_MESSAGE)
         if locked.plan.requires_documents:
             if not locked.documents.exists():
                 raise Conflict("This plan requires documents, and none have been uploaded.")
@@ -359,9 +365,10 @@ def expire_memberships(now: datetime | None = None) -> int:
                     source=UserRole.Source.MEMBERSHIP,
                 ).delete()
                 role_removed = deleted > 0
-                # A suspended member stays suspended; only an active one lapses.
-                Member.objects.filter(user=subscription.user, status=MemberStatus.ACTIVE).update(
-                    status=MemberStatus.INACTIVE, updated_at=now
+                # A member on any status that counts as active lapses to inactive.
+                # A suspended member (or another non-active status) keeps it.
+                Member.objects.filter(user=subscription.user, status__counts_as_active=True).update(
+                    status_id=MemberStatusCode.INACTIVE, updated_at=now
                 )
             record_audit_event(
                 action="membership.expired",
@@ -417,8 +424,8 @@ def _audit_member(action: str, actor: Any, member: Member, request: Any, **detai
         object_id=str(member.pk),
         details={
             "member_number": member.member_number,
-            "category": member.category.slug,
-            "status": member.status,
+            "category": member.category.code,
+            "status": member.status_id,
             **details,
         },
         request=request,
@@ -438,8 +445,8 @@ def _create_member(user: Any, plan: MembershipPlan, *, actor: Any) -> Member:
                     first_name=user.first_name or user.get_username(),
                     last_name=user.last_name,
                     email=user.email,
-                    category=plan,
-                    status=MemberStatus.ACTIVE,
+                    category=plan.category,
+                    status_id=MemberStatusCode.ACTIVE,
                     user=user,
                     created_by=actor,
                 )
@@ -468,11 +475,11 @@ def ensure_member(user: Any, plan: MembershipPlan, *, actor: Any, request: Any =
         return member
 
     changed: list[str] = []
-    if member.category_id != plan.pk:
-        member.category = plan
+    if member.category_id != plan.category_id:
+        member.category = plan.category
         changed.append("category")
-    if member.status == MemberStatus.INACTIVE:
-        member.status = MemberStatus.ACTIVE
+    if member.status_id == MemberStatusCode.INACTIVE:
+        member.status_id = MemberStatusCode.ACTIVE
         changed.append("status")
     if changed:
         member.save()
@@ -487,11 +494,18 @@ def update_member(
     actor: Any,
     request: Any = None,
 ) -> Member:
-    """Update a member's profile or status. Identifiers and category never change here."""
+    """Update a member's profile or status. Identifiers and category never change here.
+
+    ``status`` may be a ``MemberStatus`` or its code.
+    """
     with transaction.atomic():
-        locked = Member.objects.select_for_update().select_related("category").get(pk=member.pk)
+        locked = (
+            Member.objects.select_for_update(of=("self",))
+            .select_related("category", "status")
+            .get(pk=member.pk)
+        )
         changed: list[str] = []
-        for field in ("first_name", "last_name", "email", "phone", "status"):
+        for field in ("first_name", "last_name", "email", "phone"):
             if field not in data:
                 continue
             value = data[field]
@@ -500,9 +514,18 @@ def update_member(
             if getattr(locked, field) != value:
                 setattr(locked, field, value)
                 changed.append(field)
+        if "status" in data:
+            status_code = getattr(data["status"], "code", data["status"])
+            if locked.status_id != status_code:
+                locked.status_id = status_code
+                changed.append("status")
         if not changed:
             return locked
-        locked.save()
+        try:
+            locked.save()
+        except DjangoValidationError as error:
+            # e.g. a status retired while the form was open (ILMDAS-33).
+            raise ValidationError(error.message_dict) from None
 
     _audit_member("member.updated", actor, locked, request, fields=changed)
     return locked
