@@ -20,6 +20,7 @@ const baseLinks = [
   { href: "/staff/catalogue", label: "Catalogue" },
   { href: "/staff/circulation", label: "Circulation" },
   { href: "/staff/membership", label: "Membership" },
+  { href: "/staff/membership/reference-data", label: "Member categories" },
   { href: "/staff/archive", label: "Archive" },
   { href: "/staff/publishing", label: "Publishing" },
   { href: "/staff/reports", label: "Reports" },
@@ -30,20 +31,33 @@ const baseLinks = [
   { href: "/logout", label: "Sign out" },
 ]
 
-const ADMIN_ONLY_LINKS = new Set(["/staff/administration", "/staff/audit", "/staff/accounts"])
+const ADMIN_ONLY_LINKS = new Set([
+  "/staff/administration",
+  "/staff/audit",
+  "/staff/accounts",
+  "/staff/membership/reference-data",
+])
 
 const EBOOK_CREATOR_ROLES = [ROLE_LIBRARIAN, ROLE_DIGITAL_ARCHIVIST, ROLE_SYSTEM_ADMINISTRATOR]
 
-function isActivePath(pathname: string, href: string): boolean {
+function matchesPath(pathname: string, href: string): boolean {
   if (href === "/logout") return false
   if (href === "/staff") return pathname === "/staff"
   return pathname === href || pathname.startsWith(`${href}/`)
+}
+
+/** The most specific link for the page, so a parent and its child are not both active. */
+function activeHref(pathname: string, links: { href: string }[]): string | undefined {
+  return links
+    .filter((link) => matchesPath(pathname, link.href))
+    .sort((a, b) => b.href.length - a.href.length)[0]?.href
 }
 
 export default function StaffLayout({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
   const [links, setLinks] = useState(baseLinks)
   const pathname = usePathname()
+  const currentHref = activeHref(pathname, links)
 
   useEffect(() => {
     if (loading || !user) return
@@ -101,7 +115,7 @@ export default function StaffLayout({ children }: { children: ReactNode }) {
         ) : null}
         <nav className="staff-sidebar-nav" aria-label="Staff">
           {links.map((link) => {
-            const active = isActivePath(pathname, link.href)
+            const active = link.href === currentHref
             return (
               <Link
                 key={link.href}

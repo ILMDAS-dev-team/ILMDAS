@@ -9,6 +9,9 @@ export type Plan = {
   id: number
   name: string
   slug: string
+  /** Member category code (ILMDAS-33). */
+  category: string
+  category_name: string
   description: string
   price: string
   currency: "ETB" | "USD"
@@ -21,6 +24,8 @@ export type Plan = {
 }
 
 export type ManagedPlan = Plan & {
+  /** False when the plan's category is retired: guests no longer see the plan. */
+  category_is_active: boolean
   is_active: boolean
   sort_order: number
   created_at: string
@@ -32,6 +37,7 @@ export type PlanInput = Partial<
     ManagedPlan,
     | "name"
     | "slug"
+    | "category"
     | "description"
     | "price"
     | "currency"
@@ -106,7 +112,11 @@ export type MyMembership = {
   member: {
     member_number: string
     digital_id: string
-    status: "active" | "suspended" | "inactive"
+    /** Member status code (ILMDAS-33). */
+    status: string
+    status_name: string
+    /** False when the status doesn't count as active, e.g. suspended (ILMDAS-33). */
+    is_active_member: boolean
   } | null
   requests: MembershipRequest[]
 }
