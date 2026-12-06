@@ -6,14 +6,17 @@ Covers FR-CAT-001, FR-CAT-002, FR-CAT-003 and UC-01.
 
 from __future__ import annotations
 
+from django.http import Http404
+from django.shortcuts import get_object_or_404
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.accounts.permissions import HasRole
 
-from . import services
+from . import access, services
 from .constants import CATALOGUE_MANAGER_ROLES
 from .models import Resource
 from .serializers import ResourceSerializer
@@ -76,3 +79,38 @@ class ResourceViewSet(
     def publish(self, request, pk=None):
         resource = services.publish_resource(self.get_object(), actor=request.user, request=request)
         return Response(self.get_serializer(resource).data)
+
+
+class ResourceAccessView(APIView):
+    """Whether the caller may read a resource, and which plans would open it (ILMDAS-547).
+
+    Open to everyone, signed in or not. Drafts answer 404 to anyone but catalogue
+    staff, so their existence isn't revealed. Search and reader screens (ILMDAS-41,
+    ILMDAS-55) call this instead of checking access levels themselves.
+    """
+
+    permission_classes = [AllowAny]
+
+    def get(self, request, pk: int):
+        resource = get_object_or_404(Resource, pk=pk)
+        decision = access.can_read(request.user, resource)
+        if decision.reason == access.NOT_FOUND:
+            raise Http404
+        plans = [] if decision.allowed else access.unlocking_plans(resource)
+        return Response(
+            {
+                "can_read": decision.allowed,
+                "reason": decision.reason,
+                "access_level": resource.access_level,
+                "category": resource.category,
+                "unlocking_plans": [
+                    {
+                        "slug": plan.slug,
+                        "name": plan.name,
+                        "price_display": plan.price_display,
+                        "is_free": plan.is_free,
+                    }
+                    for plan in plans
+                ],
+            }
+        )

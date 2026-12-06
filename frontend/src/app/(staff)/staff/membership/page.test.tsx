@@ -55,6 +55,9 @@ const plan: ManagedPlan = {
   slug: "standard",
   category: "general",
   category_name: "General",
+  covered_subjects: [],
+  covered_subject_labels: [],
+  is_free: false,
   description: "",
   price: "250.00",
   currency: "ETB",
@@ -280,4 +283,23 @@ test("a plan whose category is retired is flagged as hidden", async () => {
   render(<MembershipStaffPage />)
 
   expect(await screen.findByText("Hidden: category retired")).toBeInTheDocument()
+})
+
+test("a manager chooses the book subjects a plan opens", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: user("manager"), loading: false })
+  ;(createPlan as jest.Mock).mockResolvedValue(plan)
+  render(<MembershipStaffPage />)
+
+  const form = await screen.findByRole("form", { name: "New plan" })
+  const subjects = within(form).getByRole("group", { name: "Book subjects this plan opens" })
+  fireEvent.click(within(subjects).getByLabelText("History"))
+  fireEvent.click(within(subjects).getByLabelText("Science"))
+  fireEvent.click(within(subjects).getByLabelText("History"))
+  fireEvent.click(within(form).getByRole("button", { name: "Save plan" }))
+
+  await waitFor(() =>
+    expect(createPlan).toHaveBeenCalledWith(
+      expect.objectContaining({ covered_subjects: ["science"] })
+    )
+  )
 })

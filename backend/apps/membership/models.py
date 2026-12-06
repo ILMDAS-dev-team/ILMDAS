@@ -20,6 +20,8 @@ from django.db import models
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.catalogue.models import Resource
+
 
 class Currency(models.TextChoices):
     ETB = "ETB", "Ethiopian Birr"
@@ -145,6 +147,14 @@ class MembershipPlan(models.Model):
     requires_documents = models.BooleanField(
         default=False, help_text="Whether staff must check uploaded documents before approval."
     )
+    covered_subjects = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            "Book subjects (catalogue categories) whose members-only books this plan opens "
+            "(ILMDAS-547). Public books are open to everyone."
+        ),
+    )
     is_active = models.BooleanField(
         default=True, help_text="Retired plans cannot be chosen for new requests."
     )
@@ -157,6 +167,22 @@ class MembershipPlan(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name} ({self.price_display})"
+
+    @property
+    def is_free(self) -> bool:
+        """A free plan starts at once, without payment (ILMDAS-547)."""
+        return self.price == 0
+
+    def clean(self) -> None:
+        super().clean()
+        subjects = self.covered_subjects or []
+        if not isinstance(subjects, list) or not all(isinstance(s, str) for s in subjects):
+            raise ValidationError(
+                {"covered_subjects": 'Enter a list of book subject codes, e.g. ["history"].'}
+            )
+        unknown = sorted(set(subjects) - set(Resource.Category.values))
+        if unknown:
+            raise ValidationError({"covered_subjects": f"Unknown book subjects: {unknown}."})
 
     @property
     def price_display(self) -> str:

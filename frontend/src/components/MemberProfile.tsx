@@ -88,7 +88,8 @@ function ProfileDetails({ profile }: { profile: MyProfile }) {
               </>
             ) : (
               <>
-                Expired. <Link href="/membership">Renew on the membership page</Link>.
+                Expired. Free books stay open to you.{" "}
+                <Link href="/membership">Renew or choose a free plan</Link>.
               </>
             )}
           </dd>
