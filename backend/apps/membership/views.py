@@ -231,8 +231,9 @@ class MyMembershipView(APIView):
         last = services.last_subscription(user)
         opens_at = services.renewal_opens_at(subscription) if subscription else None
         has_open_request = any(r.is_open for r in requests)
-        # A suspended member in a paid period can't renew; staff lift the suspension.
-        suspended = subscription is not None and user.has_inactive_member_status()
+        # A suspended member can't renew, in a paid period or after it; staff lift the
+        # suspension. A member who only lapsed to inactive can join again.
+        suspended = services.is_held(user, subscription)
         can_renew = (
             not has_open_request
             and not suspended
@@ -263,6 +264,8 @@ class MyProfileView(APIView):
 
     def get(self, request):
         user = request.user
+        # An early renewal that has started moves the category before it is shown.
+        services.start_due_renewals(user)
         member = Member.objects.select_related("category", "status").filter(user=user).first()
         subscription = services.current_subscription(user)
         response = Response(
@@ -444,6 +447,12 @@ class MemberManageViewSet(
     serializer_class = MemberSerializer
     permission_classes = [IsAuthenticated, HasRole]
     required_roles = MEMBER_MANAGER_ROLES
+
+    def get_queryset(self):
+        # Early renewals that have started move their members' category first, so
+        # staff never see the previous plan's category (ILMDAS-547).
+        services.start_due_renewals()
+        return super().get_queryset()
 
     def get_serializer_class(self):
         if self.action == "list":

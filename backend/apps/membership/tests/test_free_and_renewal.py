@@ -263,6 +263,92 @@ def test_a_second_free_plan_request_does_not_stack_another_period(guest, free):
 
 
 @pytest.mark.django_db
+def test_a_one_month_period_of_30_days_does_not_open_renewal_at_once(guest, free):
+    services.create_request(guest, free)
+    now = timezone.now()
+    # A one-month period started in a 30-day month: the 30-day window would open today.
+    MembershipSubscription.objects.filter(user=guest).update(
+        starts_at=now - timedelta(minutes=1), ends_at=now + timedelta(days=30)
+    )
+
+    with pytest.raises(Conflict, match="You can renew from"):
+        services.create_request(guest, free)
+    assert MembershipSubscription.objects.filter(user=guest).count() == 1
+
+
+@pytest.mark.django_db
+def test_the_renewal_window_is_at_most_half_the_period(guest, free):
+    services.create_request(guest, free)
+    subscription = MembershipSubscription.objects.get(user=guest)
+    period = subscription.ends_at - subscription.starts_at
+
+    assert services.renewal_opens_at(subscription) == subscription.ends_at - period / 2
+
+
+@pytest.mark.django_db
+def test_suspended_member_whose_period_ended_cannot_start_a_free_plan(
+    api_client, guest, standard, free, librarian
+):
+    current = _approve(guest, standard, librarian)
+    services.update_member(
+        guest.member_profile, {"status": MemberStatusCode.SUSPENDED}, actor=librarian
+    )
+    services.expire_memberships(now=current.ends_at + timedelta(seconds=1))
+
+    with pytest.raises(Conflict, match="not active"):
+        services.create_request(guest, free)
+    assert ROLE_MEMBER not in _roles(guest)
+    api_client.force_authenticate(guest)
+    assert api_client.get(ME_URL).data["renewal"]["can_renew"] is False
+
+
+@pytest.mark.django_db
+def test_lapsed_inactive_member_can_join_again(guest, standard, free, librarian):
+    current = _approve(guest, standard, librarian)
+    _move_period(current, ends_in=timedelta(seconds=-1))
+    services.expire_memberships()
+    assert Member.objects.get(user=guest).status_id == MemberStatusCode.INACTIVE
+
+    membership_request = services.create_request(guest, free)
+
+    assert membership_request.status == MembershipRequest.Status.APPROVED
+    assert Member.objects.get(user=guest).status_id == MemberStatusCode.ACTIVE
+
+
+@pytest.mark.django_db
+def test_approval_is_refused_if_the_member_was_suspended_after_asking(guest, standard, librarian):
+    current = _approve(guest, standard, librarian)
+    _move_period(current, ends_in=timedelta(days=5))
+    renewal = services.create_request(guest, standard)
+    services.record_payment(renewal, actor=librarian, method="cash", reference="R-2")
+    services.update_member(
+        guest.member_profile, {"status": MemberStatusCode.SUSPENDED}, actor=librarian
+    )
+
+    with pytest.raises(Conflict, match="status is not active"):
+        services.approve(renewal, actor=librarian)
+    assert MembershipSubscription.objects.filter(user=guest).count() == 1
+
+
+@pytest.mark.django_db
+def test_category_moves_when_the_renewal_starts_without_waiting_for_expiry(
+    guest, standard, librarian
+):
+    student = make_plan(name="Student", slug="student", price=Decimal("100"), duration_months=12)
+    current = _approve(guest, standard, librarian)
+    _move_period(current, ends_in=timedelta(days=10))
+    current.refresh_from_db()
+    _approve(guest, student, librarian)
+
+    # Before the renewal starts nothing moves.
+    assert services.start_due_renewals(guest) == 0
+    # Once it has started, the category follows it even though expiry has not run.
+    assert services.start_due_renewals(guest, now=current.ends_at + timedelta(seconds=1)) == 1
+    assert Member.objects.get(user=guest).category_id == student.category_id
+    assert services.start_due_renewals(guest, now=current.ends_at + timedelta(seconds=2)) == 0
+
+
+@pytest.mark.django_db
 def test_early_renewal_moves_the_category_only_when_its_period_starts(guest, standard, librarian):
     student = make_plan(name="Student", slug="student", price=Decimal("100"), duration_months=12)
     current = _approve(guest, standard, librarian)

@@ -203,8 +203,9 @@ secret_scan() {
   if [ "$BACKEND_RUNNER" = venv ]; then
     (cd "$ROOT" && git ls-files -z | xargs -0 "$PY" -m detect_secrets.pre_commit_hook --baseline .secrets.baseline)
   else
-    # The backend container mounts only backend/ and has no git, so list the files on
-    # the host and scan them in a one-off container with the repo mounted at /repo.
+    # The backend container mounts only backend/, so list the files on the host and scan
+    # them in a one-off container with the repo mounted at /repo. The hook itself runs
+    # `git diff` there, which is why the dev image installs git (Dockerfile.dev).
     (cd "$ROOT" && git ls-files -z) |
       dc "${DOCKER_RUN[@]}" -v "$HOST_ROOT:/repo" -w /repo backend \
         sh -c 'xargs -0 python -m detect_secrets.pre_commit_hook --baseline .secrets.baseline'
