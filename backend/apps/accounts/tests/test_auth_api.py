@@ -17,11 +17,11 @@ def active_user(db):
 
 
 @pytest.fixture
-def inactive_user(db):
+def deactivated_user(db):
     return UserAccount.objects.create_user(
-        username="inactive",
+        username="deactivated",
         password=TEST_PASSWORD,
-        status=UserAccountStatus.INACTIVE,
+        status=UserAccountStatus.DEACTIVATED,
     )
 
 
@@ -101,10 +101,10 @@ def test_login_unknown_user_returns_same_generic_error(api_client):
 
 
 @pytest.mark.django_db
-def test_login_inactive_account_returns_same_generic_error(api_client, inactive_user):
+def test_login_deactivated_account_returns_same_generic_error(api_client, deactivated_user):
     response = api_client.post(
         "/api/v1/auth/login/",
-        {"username": "inactive", "password": TEST_PASSWORD},
+        {"username": "deactivated", "password": TEST_PASSWORD},
         format="json",
     )
     assert response.status_code == 401
