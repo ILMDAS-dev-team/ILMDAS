@@ -158,11 +158,11 @@ REST_FRAMEWORK = {
         "login": "5/minute",
         "upload": "20/minute",
         "registration": "10/hour",
-        "password_reset": "3/minute",
+        "password_reset": "3/minute",  # pragma: allowlist secret
         # Password-policy failures count toward the limit, so leave room for a
         # legitimate link holder to correct a weak choice without being blocked.
-        "password_reset_confirm": "10/minute",
-        "password_change": "5/minute",
+        "password_reset_confirm": "10/minute",  # pragma: allowlist secret
+        "password_change": "5/minute",  # pragma: allowlist secret
     },
 }
 
