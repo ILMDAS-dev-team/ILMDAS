@@ -29,7 +29,7 @@ def copy_legacy_roles(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("accounts", "0002_seed_roles"),
+        ("accounts", "0002_create_role_userrole"),
     ]
 
     operations = [
