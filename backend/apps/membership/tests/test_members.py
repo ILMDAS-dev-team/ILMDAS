@@ -18,6 +18,7 @@ from apps.accounts.constants import (
 )
 from apps.accounts.testing import make_user
 from apps.audit.models import AuditRecord
+from apps.core.exceptions import Conflict
 from apps.membership import services
 from apps.membership.models import (
     Member,
@@ -189,14 +190,19 @@ def test_renewal_keeps_the_identifiers_and_follows_the_plan(guest, plan, premium
 
 
 @pytest.mark.django_db
-def test_expiry_does_not_lift_a_suspension_and_renewal_keeps_it(guest, plan, librarian):
+def test_expiry_does_not_lift_a_suspension_and_renewal_is_refused(guest, plan, librarian):
     member = _approve(guest, plan, librarian)
     services.update_member(member, {"status": MemberStatusCode.SUSPENDED}, actor=librarian)
     _expire_all(guest)
     member.refresh_from_db()
     assert member.status_id == MemberStatusCode.SUSPENDED
 
-    assert _approve(guest, plan, librarian).status_id == MemberStatusCode.SUSPENDED
+    # A suspended member can't start a new period, during a period or after it
+    # (ILMDAS-547); staff lift the suspension first.
+    with pytest.raises(Conflict, match="not active"):
+        services.create_request(guest, plan)
+    member.refresh_from_db()
+    assert member.status_id == MemberStatusCode.SUSPENDED
 
 
 # ---- Updates and identifier stability ----

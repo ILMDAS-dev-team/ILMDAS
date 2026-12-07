@@ -22,7 +22,7 @@ from typing import Any
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.uploadedfile import UploadedFile
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
@@ -52,6 +52,10 @@ from .models import (
 RETIRED_CATEGORY_MESSAGE = "This plan's member category is retired."
 SUSPENDED_RENEWAL_MESSAGE = (
     "Your membership is not active, so it can't be renewed. Please contact the library."
+)
+HELD_APPROVAL_MESSAGE = (
+    "This member's status is not active (for example, suspended). "
+    "Change the status before approving the request."
 )
 
 
@@ -99,8 +103,15 @@ def last_subscription(user: Any) -> MembershipSubscription | None:
 
 
 def renewal_opens_at(subscription: MembershipSubscription) -> datetime:
-    """When a current member may start renewing."""
-    return subscription.ends_at - timedelta(days=RENEWAL_WINDOW_DAYS)
+    """When a current member may start renewing.
+
+    The window is ``RENEWAL_WINDOW_DAYS`` long, but never more than half the period.
+    A one-month period is only 28 to 31 days, so a 30-day window could open on the
+    day it starts and let a member stack a second period straight away.
+    """
+    period = subscription.ends_at - subscription.starts_at
+    window = min(timedelta(days=RENEWAL_WINDOW_DAYS), period / 2)
+    return subscription.ends_at - window
 
 
 def active_plan(user: Any) -> MembershipPlan | None:
@@ -144,13 +155,31 @@ def _audit(
     )
 
 
+def is_held(user: Any, current: MembershipSubscription | None) -> bool:
+    """Whether a member status set by staff, such as suspended, stops a new period.
+
+    During a period any status that doesn't count as active holds the member. Once a
+    period ends the member lapses to inactive, which must not stop them joining again,
+    so only the other non-active statuses hold them then.
+    """
+    if current is not None:
+        return bool(user.has_inactive_member_status())
+    return (
+        Member.objects.filter(user=user, status__counts_as_active=False)
+        .exclude(status__code=MemberStatusCode.INACTIVE)
+        .exists()
+    )
+
+
 def _check_renewal_allowed(user: Any) -> None:
     """A current member may renew only in the last days of their period, and once."""
     current = current_subscription(user)
+    # Checked first: a suspended member whose period has ended must not get the
+    # member role back through a free plan that starts at once.
+    if is_held(user, current):
+        raise Conflict(SUSPENDED_RENEWAL_MESSAGE)
     if current is None:
         return  # a guest, or a member whose plan ended: any plan, the same one included
-    if user.has_inactive_member_status():
-        raise Conflict(SUSPENDED_RENEWAL_MESSAGE)
     opens_at = renewal_opens_at(current)
     if timezone.now() < opens_at:
         raise Conflict(
@@ -347,6 +376,12 @@ def approve(membership_request: MembershipRequest, *, actor: Any, request: Any =
             raise PermissionDenied("You can't approve your own membership request.")
         if locked.status != MembershipRequest.Status.AWAITING_APPROVAL:
             raise Conflict("Only a paid request that is awaiting approval can be approved.")
+        # The renewal rules were checked when the request was made; check again, since
+        # staff may have suspended the member, or another period started, since then.
+        if is_held(locked.user, current_subscription(locked.user)):
+            raise Conflict(HELD_APPROVAL_MESSAGE)
+        if upcoming_subscription(locked.user) is not None:
+            raise Conflict("This member has already renewed, so the request can't be approved.")
         # A member can't be given a retired category (ILMDAS-33).
         if not locked.plan.category.is_active:
             raise Conflict(RETIRED_CATEGORY_MESSAGE)
@@ -434,7 +469,7 @@ def _start_subscription(
     )
     # The member record (number and digital ID) exists only once a subscription is
     # approved (ILMDAS-32). An early renewal moves the member to the new plan's
-    # category only when its period starts (see ``expire_memberships``).
+    # category only when its period starts (see ``start_due_renewals``).
     ensure_member(
         locked.user, locked.plan, actor=actor, request=request, move_category=starts_at <= now
     )
@@ -464,6 +499,37 @@ def reject(
         locked.save()
     _audit("membership.rejected", actor, locked, request, reason=reason, was_paid=was_paid)
     return locked
+
+
+def start_due_renewals(user: Any = None, now: datetime | None = None) -> int:
+    """Move members to the category of an early renewal once its period has started.
+
+    An early renewal keeps the member's current category until its period starts
+    (``move_category=False`` in ``_start_subscription``). The expiry job runs daily,
+    so this is also called before a member record is read: the category then follows
+    the plan in force, as book access does, without waiting for the job (ILMDAS-547).
+    Pass ``user`` to check one account. Returns how many members moved.
+    """
+    now = now or timezone.now()
+    due = (
+        MembershipSubscription.objects.filter(
+            expired_at__isnull=True,
+            starts_at__lte=now,
+            ends_at__gt=now,
+            # Started later than it was approved: an early renewal.
+            request__decided_at__lt=F("starts_at"),
+        )
+        .exclude(user__member_profile__category_id=F("plan__category_id"))
+        .select_related("user", "plan__category")
+    )
+    if user is not None:
+        due = due.filter(user=user)
+    moved = 0
+    for subscription in due:
+        with transaction.atomic():
+            ensure_member(subscription.user, subscription.plan, actor=None)
+        moved += 1
+    return moved
 
 
 def expire_memberships(now: datetime | None = None) -> int:
