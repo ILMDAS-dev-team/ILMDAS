@@ -111,6 +111,57 @@ def test_login_deactivated_account_returns_same_generic_error(api_client, deacti
     assert response.data["code"] == "authentication_error"
 
 
+@pytest.fixture
+def unverified_user(db):
+    return UserAccount.objects.create_user(
+        username="newreader",
+        email="newreader@example.org",
+        password=TEST_PASSWORD,
+        status=UserAccountStatus.PENDING,
+    )
+
+
+@pytest.mark.django_db
+def test_login_unverified_account_with_right_password_says_to_activate(api_client, unverified_user):
+    response = api_client.post(
+        "/api/v1/auth/login/",
+        {"username": "newreader@example.org", "password": TEST_PASSWORD},
+        format="json",
+    )
+    assert response.status_code == 401
+    assert response.data["code"] == "account_not_verified"
+    assert "not activated" in response.data["message"]
+    assert api_client.get("/api/v1/auth/me/").status_code == 401
+
+
+@pytest.mark.django_db
+def test_login_unverified_account_with_wrong_password_stays_generic(api_client, unverified_user):
+    response = api_client.post(
+        "/api/v1/auth/login/",
+        {
+            "username": "newreader@example.org",
+            "password": "wrong-password",  # pragma: allowlist secret
+        },
+        format="json",
+    )
+    assert response.status_code == 401
+    assert response.data["code"] == "authentication_error"
+
+
+@pytest.mark.django_db
+def test_login_pending_staff_invite_stays_generic(api_client):
+    UserAccount.objects.create_user(
+        username="invited", password=None, status=UserAccountStatus.PENDING
+    )
+    response = api_client.post(
+        "/api/v1/auth/login/",
+        {"username": "invited", "password": ""},
+        format="json",
+    )
+    assert response.status_code in (400, 401)
+    assert response.data["code"] != "account_not_verified"
+
+
 @pytest.mark.django_db
 def test_logout_invalidates_session(api_client, active_user):
     api_client.post(

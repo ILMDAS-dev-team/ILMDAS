@@ -33,6 +33,7 @@ from rest_framework.views import APIView
 from apps.accounts.constants import ROLE_MEMBER, ROLE_SYSTEM_ADMINISTRATOR
 from apps.accounts.emails import send_email_verification, send_staff_invite
 from apps.accounts.models import Role, UserAccountStatus, UserRole
+from apps.accounts.models import User as AccountUser
 from apps.accounts.password_reset import (
     complete_password_reset,
     invalidate_password_reset_tokens,
@@ -65,7 +66,12 @@ from apps.accounts.tokens import (
     staff_invite_tokens,
 )
 from apps.audit.models import AuditOutcome, record_audit_event
-from apps.core.exceptions import Conflict, InvalidCredentials, ServiceUnavailable
+from apps.core.exceptions import (
+    AccountNotVerified,
+    Conflict,
+    InvalidCredentials,
+    ServiceUnavailable,
+)
 from apps.notifications.models import NotificationStatus
 
 from .throttling import (
@@ -307,6 +313,16 @@ def _login_username(identifier: str) -> str:
     return matches[0] if len(matches) == 1 else identifier
 
 
+def _unverified_account(username: str) -> AccountUser | None:
+    """A self-registered account still waiting for its email to be verified (ILMDAS-552).
+
+    Staff invites are pending too but have no usable password; they are left to the
+    generic refusal, since the person has no password to sign in with yet.
+    """
+    user = User.objects.filter(username=username, status=UserAccountStatus.PENDING).first()
+    return user if user is not None and user.has_usable_password() else None
+
+
 class LoginView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = [LoginRateThrottle]
@@ -323,7 +339,26 @@ class LoginView(APIView):
         username = serializer.validated_data["username"]
         password = serializer.validated_data["password"]
 
-        user = authenticate(request, username=_login_username(username), password=password)
+        login_name = _login_username(username)
+        unverified = _unverified_account(login_name)
+        if unverified is not None:
+            # Django refuses inactive accounts without saying why. Say so only when the
+            # password is right, so this never reveals whether an email is registered.
+            # One password check either way, as authenticate() does, so timing is alike.
+            if unverified.check_password(password):
+                record_audit_event(
+                    action="auth.login.failed",
+                    actor=username,
+                    object_type="user",
+                    object_id=str(unverified.id),
+                    details={"reason": "account_not_verified"},
+                    request=request,
+                    outcome=AuditOutcome.FAILURE,
+                )
+                raise AccountNotVerified()
+            user = None
+        else:
+            user = authenticate(request, username=login_name, password=password)
         if user is None:
             record_audit_event(
                 action="auth.login.failed",

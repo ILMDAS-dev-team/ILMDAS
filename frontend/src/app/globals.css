@@ -256,8 +256,38 @@ body {
   color: #555e5a;
 }
 
+/* Resend activation link, below the sign-in form (ILMDAS-552) */
+.login-panel > .login-footer {
+  margin-top: 16px;
+}
+
+.login-link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.25;
+  color: var(--home-green);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.resend-verification {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid #d9dedb;
+}
+
+.resend-verification-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+
 .login-options a:focus-visible,
 .login-footer a:focus-visible,
+.login-link-button:focus-visible,
 .login-submit:focus-visible,
 .logout-actions a:focus-visible {
   outline: 2px solid var(--home-green);
@@ -2854,7 +2884,13 @@ textarea:focus-visible {
   max-width: 100vw;
   margin-left: calc(50% - 50vw);
   margin-right: calc(50% - 50vw);
-  font-family: "Ubuntu", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family:
+    "Ubuntu",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
   color: var(--home-ink);
   background: var(--home-bg);
 }
@@ -2865,7 +2901,12 @@ textarea:focus-visible {
   background:
     radial-gradient(circle at 88% 18%, rgba(244, 187, 69, 0.22), transparent 40%),
     radial-gradient(circle at 14% 85%, rgba(43, 179, 149, 0.22), transparent 44%),
-    linear-gradient(135deg, var(--home-green-deep) 0%, var(--home-green-dark) 54%, var(--home-green) 100%);
+    linear-gradient(
+      135deg,
+      var(--home-green-deep) 0%,
+      var(--home-green-dark) 54%,
+      var(--home-green) 100%
+    );
   color: #ffffff;
 }
 
@@ -3040,7 +3081,9 @@ textarea:focus-visible {
   background: var(--home-bg);
   border: 1px solid var(--home-border);
   border-top: 4px solid var(--home-teal);
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .about-value:nth-child(even) {
