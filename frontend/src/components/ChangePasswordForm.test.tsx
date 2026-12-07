@@ -47,7 +47,7 @@ test("does not submit when the new passwords do not match", async () => {
 test("shows a wrong current-password error inline", async () => {
   change.mockRejectedValue(
     new PasswordResetError("Current password is not correct.", 400, {
-      current_password: "Current password is not correct.",
+      current_password: "Current password is not correct.", // pragma: allowlist secret
     })
   )
   render(<ChangePasswordForm />)

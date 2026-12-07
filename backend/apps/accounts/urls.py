@@ -13,6 +13,7 @@ from .views import (
     RegisterView,
     ResendVerificationView,
     SessionView,
+    UserStatusChangeView,
     VerifyEmailView,
 )
 
@@ -21,6 +22,7 @@ urlpatterns = [
     path("login/", LoginView.as_view(), name="auth-login"),
     path("logout/", LogoutView.as_view(), name="auth-logout"),
     path("me/", SessionView.as_view(), name="auth-me"),
+    path("status/<int:user_id>/", UserStatusChangeView.as_view(), name="user-status-change"),
     path("register/", RegisterView.as_view(), name="auth-register"),
     path("verify-email/", VerifyEmailView.as_view(), name="auth-verify-email"),
     path(
