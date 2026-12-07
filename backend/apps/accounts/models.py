@@ -91,7 +91,12 @@ def seed_roles() -> None:
 
 
 class UserAccountStatus(models.TextChoices):
-    """Lifecycle states for user accounts (FR-SEC-002)."""
+    """Lifecycle states for user accounts (FR-SEC-002).
+
+    ``DEACTIVATED`` is written by ``User.deactivate()`` and is the state for closed
+    accounts. ``INACTIVE`` is a generic disabled state kept for compatibility with
+    existing records and callers; it is not produced by the status-change API.
+    """
 
     PENDING = "pending", "Pending"
     ACTIVE = "active", "Active"
@@ -223,8 +228,10 @@ class User(AbstractUser):
         self.save(update_fields=["status", "is_active", "updated_at"])
 
     def deactivate(self) -> None:
-        """Deactivate the user account."""
-        self.status = UserAccountStatus.INACTIVE
+        """Deactivate the user account.
+        Sets status to DEACTIVATED and disables the account.
+        """
+        self.status = UserAccountStatus.DEACTIVATED
         self.is_active = False
         self.save(update_fields=["status", "is_active", "updated_at"])
 

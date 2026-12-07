@@ -6,6 +6,7 @@ from typing import Any
 
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.http import content_disposition_header
 from rest_framework import mixins, status, viewsets
 from rest_framework.exceptions import ValidationError
@@ -193,12 +194,17 @@ class MyMembershipView(APIView):
 
     def get(self, request):
         subscription = services.current_subscription(request.user)
+        upcoming = services.upcoming_subscription(request.user)
         requests = MembershipRequest.objects.filter(user=request.user).prefetch_related("documents")
         member = Member.objects.select_related("status").filter(user=request.user).first()
         return Response(
             {
                 "isMember": request.user.is_member,
                 "subscription": SubscriptionSerializer(subscription).data if subscription else None,
+                "upcoming_subscription": SubscriptionSerializer(upcoming).data
+                if upcoming
+                else None,
+                "renewal": self._renewal(request.user, subscription, upcoming, requests),
                 "member": (
                     {
                         "member_number": member.member_number,
@@ -213,6 +219,36 @@ class MyMembershipView(APIView):
                 "requests": MembershipRequestSerializer(requests, many=True).data,
             }
         )
+
+    @staticmethod
+    def _renewal(user, subscription, upcoming, requests) -> dict[str, Any]:
+        """Whether the account can subscribe again now, and to which plan first (ILMDAS-547).
+
+        A guest or a member whose plan ended can request any plan; a current member only
+        from ``opens_at``, the start of the renewal window. ``last_plan`` is the plan of
+        the most recent subscription, offered first while it is still available.
+        """
+        last = services.last_subscription(user)
+        opens_at = services.renewal_opens_at(subscription) if subscription else None
+        has_open_request = any(r.is_open for r in requests)
+        # A suspended member in a paid period can't renew; staff lift the suspension.
+        suspended = subscription is not None and user.has_inactive_member_status()
+        can_renew = (
+            not has_open_request
+            and not suspended
+            and upcoming is None
+            and (opens_at is None or timezone.now() >= opens_at)
+        )
+        last_plan = last.plan if last else None
+        last_plan_available = bool(
+            last_plan and last_plan.is_active and last_plan.category.is_active
+        )
+        return {
+            "can_renew": can_renew,
+            "opens_at": opens_at,
+            "last_plan": PublicPlanSerializer(last_plan).data if last_plan_available else None,
+            "last_ended_at": last.ends_at if last and subscription is None else None,
+        }
 
 
 class MyProfileView(APIView):
@@ -307,7 +343,9 @@ class MembershipRequestQueueView(StaffRequestMixin, APIView):
             .prefetch_related("documents")
             .order_by("created_at", "id")
         )
-        return Response(StaffMembershipRequestSerializer(queue, many=True).data)
+        return Response(
+            StaffMembershipRequestSerializer(queue, many=True, context={"request": request}).data
+        )
 
 
 class RecordPaymentView(StaffRequestMixin, APIView):
@@ -321,7 +359,9 @@ class RecordPaymentView(StaffRequestMixin, APIView):
             actor=request.user,
             request=request,
         )
-        return Response(StaffMembershipRequestSerializer(updated).data)
+        return Response(
+            StaffMembershipRequestSerializer(updated, context={"request": request}).data
+        )
 
 
 class StaffDocumentMixin(StaffRequestMixin):
@@ -365,7 +405,7 @@ class ApproveRequestView(StaffRequestMixin, APIView):
         approved, subscription = services.approve(
             self.get_request_or_404(pk), actor=request.user, request=request
         )
-        body = StaffMembershipRequestSerializer(approved).data
+        body = StaffMembershipRequestSerializer(approved, context={"request": request}).data
         body["subscription"] = SubscriptionSerializer(subscription).data
         return Response(body)
 
@@ -380,7 +420,9 @@ class RejectRequestView(StaffRequestMixin, APIView):
             reason=serializer.validated_data["reason"],
             request=request,
         )
-        return Response(StaffMembershipRequestSerializer(rejected).data)
+        return Response(
+            StaffMembershipRequestSerializer(rejected, context={"request": request}).data
+        )
 
 
 # ---- Member register (ILMDAS-32) ----

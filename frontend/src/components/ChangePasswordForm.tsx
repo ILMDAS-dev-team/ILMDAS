@@ -28,16 +28,16 @@ export function ChangePasswordForm() {
 
     const nextFieldErrors: FieldErrors = {}
     if (!currentPassword) {
-      nextFieldErrors.current_password = "Enter your current password."
+      nextFieldErrors.current_password = "Enter your current password." // pragma: allowlist secret
     }
     if (!newPassword) {
-      nextFieldErrors.new_password = "Enter a new password."
+      nextFieldErrors.new_password = "Enter a new password." // pragma: allowlist secret
     }
     if (!confirmPassword) {
-      nextFieldErrors.confirm_password = "Confirm your new password."
+      nextFieldErrors.confirm_password = "Confirm your new password." // pragma: allowlist secret
     }
     if (newPassword && confirmPassword && newPassword !== confirmPassword) {
-      nextFieldErrors.confirm_password = "The two passwords do not match."
+      nextFieldErrors.confirm_password = "The two passwords do not match." // pragma: allowlist secret
     }
     setFieldErrors(nextFieldErrors)
     if (

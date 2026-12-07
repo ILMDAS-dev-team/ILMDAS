@@ -27,6 +27,9 @@ const plan = {
   slug: "standard",
   category: "standard",
   category_name: "Standard",
+  covered_subjects: [],
+  covered_subject_labels: [],
+  is_free: false,
   description: "",
   price: "250.00",
   currency: "ETB" as const,
@@ -205,7 +208,7 @@ test("a member whose subscription expired keeps their record and is asked to ren
 
   expect(await screen.findByText("MBR-2026-000001")).toBeInTheDocument()
   expect(screen.getByText(/Expired\./)).toBeInTheDocument()
-  expect(screen.getByRole("link", { name: "Renew on the membership page" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "Renew or choose a free plan" })).toHaveAttribute(
     "href",
     "/membership"
   )

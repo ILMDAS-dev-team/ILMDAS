@@ -264,7 +264,7 @@ def test_model_refuses_to_change_identifiers(guest, plan, librarian):
 
 
 @pytest.mark.django_db
-def test_member_list_masks_contact_details(api_client, guest, plan, librarian):
+def test_member_list_shows_full_contact_to_a_librarian(api_client, guest, plan, librarian):
     member = _approve(guest, plan, librarian)
     services.update_member(member, {"phone": "+251911223344"}, actor=librarian)
     api_client.force_authenticate(librarian)
@@ -274,10 +274,23 @@ def test_member_list_masks_contact_details(api_client, guest, plan, librarian):
     assert item["category"] == "standard"
     assert item["category_name"] == "Standard"
     assert item["user"] == guest.pk
-    assert item["email"] != "chaltu@example.org"
-    assert item["email"].endswith("@example.org")
-    assert item["phone"].startswith("*")
-    assert item["phone"].endswith("3344")
+    # Authorized staff see the same full values as the detail endpoint.
+    assert item["email"] == "chaltu@example.org"
+    assert item["phone"] == "+251911223344"
+
+
+@pytest.mark.django_db
+def test_member_list_masks_contact_for_a_manager(api_client, guest, plan, librarian):
+    member = _approve(guest, plan, librarian)
+    services.update_member(member, {"phone": "+251911223344"}, actor=librarian)
+    api_client.force_authenticate(make_user("mgr", ROLE_MANAGER))
+    response = api_client.get(MEMBERS_URL)
+    assert response.status_code == 200
+    item = response.data[0]
+    assert item["email"] == "ch****@example.org"
+    assert item["phone"] == "***********44"
+    # Names remain visible so the register stays usable.
+    assert item["first_name"] == "Chaltu"
 
 
 # ---- Permissions ----

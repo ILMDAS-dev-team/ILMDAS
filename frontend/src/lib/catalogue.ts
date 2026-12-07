@@ -50,6 +50,8 @@ export const ACCESS_LEVELS = Object.keys(ACCESS_LEVEL_LABELS) as AccessLevel[]
 
 export type ResourceStatus = "draft" | "published" | "archived"
 
+export type IndexStatus = "not_indexed" | "indexed" | "failed"
+
 export type CatalogueOption = {
   value: string
   label: string
@@ -224,8 +226,15 @@ export type Resource = {
   status: ResourceStatus
   status_label: string
   published_at: string | null
+  index_status: IndexStatus
+  index_status_label: string
+  index_error: string
+  indexed_at: string | null
+  last_index_attempt_at: string | null
   created_by: number | null
   created_by_name: string | null
+  updated_by: number | null
+  updated_by_name: string | null
   created_at: string
   updated_at: string
 }
@@ -1459,4 +1468,12 @@ export function searchRecords(
 export function getUniquePublicationYears(records: BibliographicRecord[]): string[] {
   const years = new Set(records.map((r) => r.publication_year).filter((y) => y))
   return Array.from(years).sort((a, b) => parseInt(b) - parseInt(a))
+}
+
+export function retryResourceIndex(id: number): Promise<Resource> {
+  return sendJson(
+    `/api/v1/catalogue/resources/${id}/reindex/`,
+    undefined,
+    "The search index could not be updated."
+  )
 }

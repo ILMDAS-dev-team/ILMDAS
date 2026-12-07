@@ -22,7 +22,7 @@ from apps.accounts.constants import ROLE_DIGITAL_ARCHIVIST, ROLE_SYSTEM_ADMINIST
 from apps.accounts.permissions import HasRole
 from apps.accounts.serializers import UserSummarySerializer
 from apps.accounts.throttling import UploadRateThrottle
-from apps.audit.models import record_audit_event
+from apps.audit.models import AuditOutcome, record_audit_event
 
 from .content_type import ALLOWED_MIME_TYPES, MAX_UPLOAD_SIZE, validate_upload_content
 from .exceptions import Conflict, ServiceUnavailable
@@ -109,7 +109,7 @@ class SessionProbeView(APIView):
         return super().dispatch(request, *args, **kwargs)
 
     def get(self, request):
-        serializer = UserSummarySerializer(request.user)
+        serializer = UserSummarySerializer(request.user, context={"request": request})
         return Response({"authenticated": True, "user": serializer.data})
 
 
@@ -325,15 +325,49 @@ class CatalogueIndexView(APIView):
     required_role = ROLE_SYSTEM_ADMINISTRATOR
 
     def post(self, request):
-        CatalogueIndex().rebuild()
+        # Local import keeps ``core`` independent of catalogue model loading.
+        from apps.catalogue.indexing import rebuild_index
+
+        try:
+            documents = rebuild_index()
+        except PermissionError as exc:
+            record_audit_event(
+                action="search.index.rebuild.failed",
+                actor=request.user,
+                object_type="CatalogueIndex",
+                object_id=CatalogueIndex().index_name,
+                details={"error": str(exc)[:1000]},
+                request=request,
+                outcome=AuditOutcome.FAILURE,
+            )
+            return Response({"detail": str(exc)}, status=403)
+        except Exception as exc:
+            record_audit_event(
+                action="search.index.rebuild.failed",
+                actor=request.user,
+                object_type="CatalogueIndex",
+                object_id=CatalogueIndex().index_name,
+                details={"error": str(exc)[:1000]},
+                request=request,
+                outcome=AuditOutcome.FAILURE,
+            )
+            raise
         record_audit_event(
             action="search.index.rebuild",
             actor=request.user,
             object_type="CatalogueIndex",
             object_id=CatalogueIndex().index_name,
+            details={"documents": documents},
             request=request,
         )
-        return Response({"index": CatalogueIndex().index_name, "status": "rebuilt"}, status=201)
+        return Response(
+            {
+                "index": CatalogueIndex().index_name,
+                "status": "rebuilt",
+                "documents": documents,
+            },
+            status=201,
+        )
 
     def delete(self, request):
         CatalogueIndex().delete()

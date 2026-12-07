@@ -21,6 +21,11 @@ export type Plan = {
   restricted_archive_access: boolean
   benefits: string
   requires_documents: boolean
+  /** Book subjects (catalogue categories) whose members-only books the plan opens (ILMDAS-547). */
+  covered_subjects: string[]
+  covered_subject_labels: string[]
+  /** A free plan starts at once, without payment or staff approval (unless it needs documents). */
+  is_free: boolean
 }
 
 export type ManagedPlan = Plan & {
@@ -46,6 +51,7 @@ export type PlanInput = Partial<
     | "restricted_archive_access"
     | "benefits"
     | "requires_documents"
+    | "covered_subjects"
     | "is_active"
     | "sort_order"
   >
@@ -119,6 +125,21 @@ export type MyMembership = {
     is_active_member: boolean
   } | null
   requests: MembershipRequest[]
+  /** A renewal that starts when the current period ends (ILMDAS-547). */
+  upcoming_subscription: Subscription | null
+  renewal: Renewal
+}
+
+/** Whether the account can subscribe again, and which plan to offer first (ILMDAS-547). */
+export type Renewal = {
+  /** True when a plan can be requested now. */
+  can_renew: boolean
+  /** For a current member: when renewal opens (the last days of the period). */
+  opens_at: string | null
+  /** The most recent subscription's plan, if it is still on offer. */
+  last_plan: Plan | null
+  /** When the last plan ended, if there is no current subscription. */
+  last_ended_at: string | null
 }
 
 export function isOpenRequest(request: MembershipRequest): boolean {

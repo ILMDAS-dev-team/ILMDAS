@@ -13,9 +13,13 @@ from django.contrib.auth import (
     logout,
     update_session_auth_hash,
 )
+from django.contrib.sessions.models import Session
 from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.http import Http404
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
@@ -43,6 +47,7 @@ from apps.accounts.serializers import (
     AccountLinkSerializer,
     AssignRoleSerializer,
     LoginSerializer,
+    MemberDetailSerializer,
     PasswordChangeSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
@@ -99,7 +104,7 @@ class UserListView(APIView):
 
     def get(self, request):
         users = User.objects.all().order_by("username")
-        serializer = UserSummarySerializer(users, many=True)
+        serializer = UserSummarySerializer(users, many=True, context={"request": request})
         return Response(serializer.data)
 
 
@@ -109,7 +114,64 @@ class CurrentUserRolesView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        serializer = UserSummarySerializer(request.user)
+        serializer = UserSummarySerializer(request.user, context={"request": request})
+        return Response(serializer.data)
+
+
+class MemberListView(APIView):
+    """Active member directory (ILMDAS-36).
+
+    Any authenticated caller may list active members and narrow the list with
+    ``?search=`` on name, username or email. Contact fields are shown in full only
+    to authorized staff (librarian, administrator); every other caller sees masked
+    values. The endpoint requires authentication, so contact fields are never part
+    of an anonymous response. Pending, suspended, inactive and deactivated accounts
+    stay out of the directory until they are active again.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        members = (
+            User.objects.filter(
+                user_roles__role__code=ROLE_MEMBER,
+                status=UserAccountStatus.ACTIVE,
+            )
+            .distinct()
+            .prefetch_related("user_roles__role")
+            .order_by("username")
+        )
+        search = request.query_params.get("search", "").strip()
+        if search:
+            members = members.filter(
+                Q(username__icontains=search)
+                | Q(email__icontains=search)
+                | Q(first_name__icontains=search)
+                | Q(last_name__icontains=search)
+            )
+        serializer = UserSummarySerializer(members, many=True, context={"request": request})
+        return Response(serializer.data)
+
+
+class MemberDetailView(APIView):
+    """A member's profile (ILMDAS-36).
+
+    Only member accounts are addressable, so staff and administrator accounts can't
+    be discovered or read through this endpoint. The member sees their own full
+    contact details, authorized staff see full details, and every other
+    authenticated caller sees masked values. Ownership is taken from the
+    authenticated account, so changing the id in the URL cannot reveal another
+    member's full contact information.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, user_id: int):
+        member = get_object_or_404(
+            User.objects.filter(user_roles__role__code=ROLE_MEMBER).distinct(),
+            pk=user_id,
+        )
+        serializer = MemberDetailSerializer(member, context={"request": request})
         return Response(serializer.data)
 
 
@@ -291,7 +353,7 @@ class LoginView(APIView):
             object_id=str(user.id),
             request=request,
         )
-        data = UserProfileSerializer(user).data
+        data = UserProfileSerializer(user, context={"request": request}).data
         data["authenticated"] = True
         return Response(data)
 
@@ -315,9 +377,129 @@ class SessionView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        data = UserProfileSerializer(request.user).data
+        data = UserProfileSerializer(request.user, context={"request": request}).data
         data["authenticated"] = True
         return Response(data)
+
+
+DISABLING_ACTIONS = {"suspend", "deactivate"}
+STATUS_ACTION_RESULT = {
+    "activate": UserAccountStatus.ACTIVE,
+    "suspend": UserAccountStatus.SUSPENDED,
+    "deactivate": UserAccountStatus.DEACTIVATED,
+}
+STATUS_PAST_TENSE = {
+    "activate": "activated",
+    "suspend": "suspended",
+    "deactivate": "deactivated",
+}
+# A pending account must finish registration (email verification or invite acceptance),
+# so activation starts from a disabled state only.
+ACTIVATABLE_STATUSES = {
+    UserAccountStatus.INACTIVE,
+    UserAccountStatus.SUSPENDED,
+    UserAccountStatus.DEACTIVATED,
+}
+
+
+def _revoke_user_sessions(user_id: int) -> None:
+    """Delete the user's active database sessions after the status change commits.
+
+    Session payloads are encoded, so rows cannot be filtered by user in SQL. Running
+    this after commit keeps the locked user and admin rows from being held during the
+    scan.
+    """
+    target_id = str(user_id)
+    keys_to_delete = [
+        session.session_key
+        for session in Session.objects.filter(expire_date__gte=timezone.now()).iterator(
+            chunk_size=2000
+        )
+        if session.get_decoded().get("_auth_user_id") == target_id
+    ]
+    if keys_to_delete:
+        Session.objects.filter(session_key__in=keys_to_delete).delete()
+
+
+class UserStatusChangeView(APIView):
+    """Change a user's account status (activate, suspend, deactivate)."""
+
+    permission_classes = [IsAuthenticated, HasRole]
+    required_role = ROLE_SYSTEM_ADMINISTRATOR
+
+    def post(self, request, user_id):
+        action = request.data.get("action")
+        if not isinstance(action, str) or action not in STATUS_ACTION_RESULT:
+            return Response({"detail": "Invalid action."}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            # Lock the target first. Admin rows are locked only when this action could
+            # remove the last active administrator, so ordinary changes do not wait on
+            # unrelated admin updates.
+            target_user = User.objects.select_for_update().filter(pk=user_id).first()
+            if target_user is None:
+                raise Http404("No User matches the given query.")
+
+            previous_status = target_user.status
+            desired_status = STATUS_ACTION_RESULT[action]
+
+            if action == "activate" and previous_status not in ACTIVATABLE_STATUSES:
+                raise Conflict("Only a suspended or deactivated account can be activated.")
+            if previous_status == desired_status:
+                raise Conflict(f"User is already {STATUS_PAST_TENSE[action]}.")
+
+            if (
+                action in DISABLING_ACTIONS
+                and target_user.is_administrator
+                and target_user.is_active
+            ):
+                # Lock the remaining active admins in pk order before counting, so two
+                # admins cannot disable each other at once and leave none.
+                other_admin_ids = (
+                    User.objects.filter(is_active=True)
+                    .filter(
+                        Q(is_superuser=True) | Q(user_roles__role__code=ROLE_SYSTEM_ADMINISTRATOR)
+                    )
+                    .exclude(pk=target_user.pk)
+                    .values("pk")
+                )
+                other_active_admins = list(
+                    User.objects.select_for_update().filter(pk__in=other_admin_ids).order_by("pk")
+                )
+                if not other_active_admins:
+                    raise Conflict("At least one active system administrator must remain.")
+
+            if action == "activate":
+                target_user.activate()
+            elif action == "suspend":
+                target_user.suspend()
+            else:
+                target_user.deactivate()
+
+            if action in DISABLING_ACTIONS:
+                user_pk = target_user.pk
+                transaction.on_commit(lambda: _revoke_user_sessions(user_pk))
+
+            record_audit_event(
+                action=f"account.{action}",
+                actor=request.user,
+                object_type="user",
+                object_id=str(target_user.id),
+                details={
+                    "target_user": target_user.username,
+                    "previous_status": previous_status,
+                    "status": target_user.status,
+                },
+                request=request,
+            )
+
+        return Response(
+            {
+                "detail": f"User {STATUS_PAST_TENSE[action]} successfully.",
+                "status": target_user.status,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 # Registration Views (ILMDAS-551, ILMDAS-552)
@@ -427,7 +609,7 @@ class StaffAccountCreateView(APIView):
                 )
         email_sent = _send_account_email(send_staff_invite, user, request, "account.invite")
 
-        body = UserSummarySerializer(user).data
+        body = UserSummarySerializer(user, context={"request": request}).data
         body["status"] = user.status
         body["email_sent"] = email_sent
         return Response(body, status=status.HTTP_201_CREATED)

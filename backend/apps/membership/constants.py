@@ -17,6 +17,10 @@ MEMBERSHIP_APPROVER_ROLES = (ROLE_SYSTEM_ADMINISTRATOR, ROLE_MANAGER, ROLE_LIBRA
 # approving a paid membership request; librarians keep them day to day.
 MEMBER_MANAGER_ROLES = (ROLE_SYSTEM_ADMINISTRATOR, ROLE_MANAGER, ROLE_LIBRARIAN)
 
+# A current member may renew in the last days of their period; the new period starts
+# when the current one ends (ILMDAS-547).
+RENEWAL_WINDOW_DAYS = 30
+
 # Prefix for the human-readable, server-generated member number (ILMDAS-32).
 MEMBER_NUMBER_PREFIX = "MBR"
 

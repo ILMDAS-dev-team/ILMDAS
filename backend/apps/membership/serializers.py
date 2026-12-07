@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
+from apps.accounts.serializers import ContactVisibilitySerializerMixin
+from apps.catalogue.models import Resource
+
 from .models import (
     Member,
     MemberCategory,
@@ -29,7 +32,33 @@ PLAN_PUBLIC_FIELDS = [
     "restricted_archive_access",
     "benefits",
     "requires_documents",
+    "covered_subjects",
+    "covered_subject_labels",
+    "is_free",
 ]
+
+SUBJECT_LABELS = dict(Resource.Category.choices)
+
+
+class SubjectsField(serializers.MultipleChoiceField):
+    """Book subjects a plan opens (ILMDAS-547), kept as a sorted list."""
+
+    def __init__(self, **kwargs):
+        super().__init__(choices=Resource.Category.choices, **kwargs)
+
+    def to_internal_value(self, data):
+        return sorted(super().to_internal_value(data))
+
+    def to_representation(self, value):
+        return sorted(value or [])
+
+
+class PlanSubjectsMixin(serializers.Serializer):
+    covered_subject_labels = serializers.SerializerMethodField()
+    is_free = serializers.BooleanField(read_only=True)
+
+    def get_covered_subject_labels(self, plan: MembershipPlan) -> list[str]:
+        return [SUBJECT_LABELS.get(code, code) for code in sorted(plan.covered_subjects or [])]
 
 
 # ---- Reference data: member categories and statuses (ILMDAS-33) ----
@@ -100,10 +129,11 @@ class MemberStatusSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class PublicPlanSerializer(serializers.ModelSerializer):
-    """What guests see: active plans with their prices and benefits."""
+class PublicPlanSerializer(PlanSubjectsMixin, serializers.ModelSerializer):
+    """What guests see: active plans with their prices, benefits and book subjects."""
 
     price_display = serializers.CharField(read_only=True)
+    covered_subjects = SubjectsField(read_only=True)
     category = serializers.CharField(source="category.code", read_only=True)
     category_name = serializers.CharField(source="category.name", read_only=True)
 
@@ -113,10 +143,12 @@ class PublicPlanSerializer(serializers.ModelSerializer):
         read_only_fields = PLAN_PUBLIC_FIELDS
 
 
-class PlanManageSerializer(serializers.ModelSerializer):
-    """Staff create, edit and retire plans. Each plan belongs to a member category."""
+class PlanManageSerializer(PlanSubjectsMixin, serializers.ModelSerializer):
+    """Staff create, edit and retire plans. Each plan belongs to a member category and
+    opens the members-only books in its subjects (ILMDAS-547)."""
 
     price_display = serializers.CharField(read_only=True)
+    covered_subjects = SubjectsField(required=False)
     category = serializers.SlugRelatedField(
         slug_field="code", queryset=MemberCategory.objects.all()
     )
@@ -175,7 +207,12 @@ class MembershipRequestSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class RequestApplicantSerializer(serializers.Serializer):
+class RequestApplicantSerializer(ContactVisibilitySerializerMixin, serializers.Serializer):
+    """The applicant on a staff request. Contact fields are masked for roles that
+    are not authorized to see them (ILMDAS-36)."""
+
+    contact_fields = ("email", "first_name", "last_name")
+
     id = serializers.IntegerField()
     username = serializers.CharField()
     email = serializers.EmailField()
@@ -216,30 +253,6 @@ class RejectSerializer(serializers.Serializer):
 
 
 # ---- Member register (ILMDAS-32) ----
-
-
-def mask_email(email: str) -> str:
-    """Mask a member's email for list views, e.g. ``j***e@example.org``."""
-    if not email or "@" not in email:
-        return ""
-    local, _, domain = email.partition("@")
-    if len(local) <= 1:
-        masked = "*"
-    elif len(local) <= 2:
-        masked = f"{local[0]}*"
-    else:
-        masked = f"{local[0]}{'*' * (len(local) - 2)}{local[-1]}"
-    return f"{masked}@{domain}"
-
-
-def mask_phone(phone: str) -> str:
-    """Mask a member's phone number, keeping only the last four characters."""
-    value = phone.strip()
-    if not value:
-        return ""
-    if len(value) <= 4:
-        return "*" * len(value)
-    return f"{'*' * (len(value) - 4)}{value[-4:]}"
 
 
 class MemberSerializer(serializers.ModelSerializer):
@@ -324,16 +337,21 @@ class MemberSelfSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class MemberListSerializer(serializers.ModelSerializer):
-    """A member in the staff register. Contact details are masked in list views."""
+class MemberListSerializer(ContactVisibilitySerializerMixin, serializers.ModelSerializer):
+    """A member in the staff register (ILMDAS-32, ILMDAS-36).
+
+    Contact details use the same centralized rules as every other endpoint:
+    librarians and administrators see full values, while other staff roles see
+    masked values. Names stay visible so the register remains usable; the member's
+    account supplies ownership for the resolver.
+    """
 
     category = serializers.CharField(source="category.code", read_only=True)
     category_name = serializers.CharField(source="category.name", read_only=True)
     status_name = serializers.CharField(source="status.name", read_only=True)
     is_active_member = serializers.BooleanField(read_only=True)
     user = serializers.PrimaryKeyRelatedField(read_only=True)
-    email = serializers.SerializerMethodField()
-    phone = serializers.SerializerMethodField()
+    contact_fields = ("email", "phone")
 
     class Meta:
         model = Member
@@ -355,8 +373,5 @@ class MemberListSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_email(self, obj: Member) -> str:
-        return mask_email(obj.email)
-
-    def get_phone(self, obj: Member) -> str:
-        return mask_phone(obj.phone)
+    def contact_owner(self, obj: Member):
+        return obj.user

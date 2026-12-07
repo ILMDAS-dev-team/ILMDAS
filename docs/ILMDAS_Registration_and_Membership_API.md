@@ -56,12 +56,33 @@ generates `member_number` (for example `MBR-2026-000042`) and `digital_id` (for 
 
 | Method and path | Body | Notes |
 |---|---|---|
-| `GET membership/manage/members/` | | The register, newest first. `email` and `phone` are masked in this list. |
-| `GET membership/manage/members/{id}/` | | Full member details, including the unmasked contact fields. |
+| `GET membership/manage/members/` | | The register, newest first. `email` and `phone` follow the contact rules: full for librarians and system administrators, masked for other member-manager roles. Names stay visible. |
+| `GET membership/manage/members/{id}/` | | Full member details for staff, including the unmasked contact fields, because it feeds the edit form. |
 | `PUT`, `PATCH membership/manage/members/{id}/` | Any of `first_name`, `last_name`, `email`, `phone`, `status` (`active`, `suspended` or `inactive`) | Updates the profile or status. `member_number`, `digital_id`, `category` (follows the approved plan) and `user` are read-only. |
 
 `POST membership/manage/members/` returns `405`. A change that alters nothing is not
 audited.
+
+## Member directory and contact visibility (ILMDAS-36)
+
+Contact data follows one rule in `apps.accounts.contact_visibility`, shared by every
+endpoint that serializes a member:
+
+- An unauthenticated caller gets the contact fields omitted entirely.
+- A signed-in account viewing another member gets masked values.
+- A member viewing their own record gets full values.
+- A librarian or system administrator gets full values.
+- A manager or any other staff role gets masked values.
+- Only the last two digits of a phone number stay visible, and only the first two
+  characters of an email's local part. Names are reduced to the first initial.
+
+| Method and path | Who | Notes |
+|---|---|---|
+| `GET members/` | Signed-in account | Active accounts with the `member` role. `?search=` matches username, name or email. Contact fields follow the rule above; pending, suspended, inactive and deactivated accounts are left out. |
+| `GET members/{id}/` | Signed-in account | `404` unless the target has the `member` role, so staff and administrator accounts can't be read through this route. `status` and `roles` are included only for the member themselves and authorized staff. |
+
+The staff register list in the previous section uses the same rule. Masked values are a
+backend decision; the frontend's `MaskedContact` badge is a display hint only.
 
 ## Membership requests
 
