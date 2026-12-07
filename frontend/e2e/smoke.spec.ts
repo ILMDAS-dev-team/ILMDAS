@@ -73,6 +73,26 @@ test("Catalogue navigation opens the catalogue page", async ({ page }) => {
   await expect(page.getByRole("search")).toHaveAttribute("action", "/opac")
 })
 
+test("About page renders IQQO and ILMDAS content with the active About link", async ({ page }) => {
+  const response = await page.goto("/about")
+  expect(response?.ok()).toBeTruthy()
+
+  await expect(
+    page.getByRole("heading", {
+      level: 1,
+      name: "Oromia Research and Study Institute (IQQO)",
+    })
+  ).toBeVisible()
+  await expect(page.getByRole("heading", { level: 2, name: "Core values" })).toBeVisible()
+  await expect(page.getByText("Aantummaa Ummataa")).toBeVisible()
+  await expect(page.getByText("የሕዝብ ወገንተኝነት")).toBeVisible()
+  await expect(page.getByRole("heading", { level: 2, name: "About ILMDAS" })).toBeVisible()
+  await expect(page.getByRole("contentinfo")).toBeVisible()
+
+  const nav = page.getByRole("navigation", { name: "Public" })
+  await expect(nav.getByRole("link", { name: "About" })).toHaveAttribute("aria-current", "page")
+})
+
 test("brand logos sit on the left side of the header and footer", async ({ page }) => {
   await page.goto("/")
   const logoName = "IQQO Digital Library logo"
