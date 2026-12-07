@@ -241,16 +241,16 @@ def test_no_approved_provider_records_failure_and_invalidates_the_link(api_clien
 
 
 @pytest.mark.django_db
-def test_inactive_account_gets_the_same_response_without_a_token(api_client, settings):
+def test_deactivated_account_gets_the_same_response_without_a_token(api_client, settings):
     settings.NOTIFICATION_EMAIL_PROVIDER = "apps.notifications.testing.RecordingProvider"
     User.objects.create_user(
-        username="inactive",
-        email="inactive@example.org",
+        username="deactivated",
+        email="deactivated@example.org",
         password=OLD_PASSWORD,
-        status=UserAccountStatus.INACTIVE,
+        status=UserAccountStatus.DEACTIVATED,
     )
 
-    response = _request_reset(api_client, "inactive@example.org")
+    response = _request_reset(api_client, "deactivated@example.org")
 
     assert response.status_code == 200
     assert response.data == {"detail": GENERIC_RESET_RESPONSE}
@@ -454,7 +454,10 @@ def test_change_password_rejects_a_wrong_current_password(api_client, user):
 
     response = api_client.post(
         "/api/v1/auth/password/change/",
-        {"current_password": "wrong-secret", "new_password": NEW_PASSWORD},
+        {
+            "current_password": "wrong-secret",  # pragma: allowlist secret
+            "new_password": NEW_PASSWORD,
+        },
         format="json",
     )
 
@@ -475,7 +478,10 @@ def test_change_password_is_throttled(api_client, user, monkeypatch):
     for _ in range(2):
         response = api_client.post(
             "/api/v1/auth/password/change/",
-            {"current_password": "wrong-secret", "new_password": NEW_PASSWORD},
+            {
+                "current_password": "wrong-secret",  # pragma: allowlist secret
+                "new_password": NEW_PASSWORD,
+            },
             format="json",
         )
         assert response.status_code == 400
