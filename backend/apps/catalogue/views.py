@@ -76,3 +76,13 @@ class ResourceViewSet(
     def publish(self, request, pk=None):
         resource = services.publish_resource(self.get_object(), actor=request.user, request=request)
         return Response(self.get_serializer(resource).data)
+
+    @action(detail=True, methods=["post"], url_path="reindex")
+    def reindex(self, request, pk=None):
+        """Retry the search-index write after a failed attempt.
+
+        The response is still a successful read of the saved row; ``index_status``
+        tells staff whether the retry worked.
+        """
+        resource = services.reindex_resource(self.get_object(), actor=request.user, request=request)
+        return Response(self.get_serializer(resource).data)

@@ -90,6 +90,13 @@ class Resource(models.Model):
         DRAFT = "draft", "Draft"
         PUBLISHED = "published", "Published"
 
+    class IndexStatus(models.TextChoices):
+        """The last search-index attempt for an approved (published) resource."""
+
+        NOT_INDEXED = "not_indexed", "Not indexed"
+        INDEXED = "indexed", "Indexed"
+        FAILED = "failed", "Indexing failed"
+
     identifier = models.CharField(
         max_length=40,
         unique=True,
@@ -152,6 +159,18 @@ class Resource(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    # Search indexing is derived state: PostgreSQL stays the authority. These fields
+    # record the last attempt so staff can see when indexing failed (FR-CAT-009).
+    index_status = models.CharField(
+        max_length=16,
+        choices=IndexStatus.choices,
+        default=IndexStatus.NOT_INDEXED,
+        db_index=True,
+    )
+    index_error = models.TextField(blank=True)
+    indexed_at = models.DateTimeField(null=True, blank=True)
+    last_index_attempt_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         ordering = ["-created_at", "-id"]
         indexes = [models.Index(fields=["status", "resource_type", "access_level"])]
@@ -164,6 +183,15 @@ class Resource(models.Model):
 
     def __str__(self) -> str:
         return f"{self.identifier} ({self.title})"
+
+    @property
+    def is_approved(self) -> bool:
+        """Approved records are the ones published to the catalogue index."""
+        return self.status == self.ResourceStatus.PUBLISHED
+
+    @property
+    def indexing_failed(self) -> bool:
+        return self.index_status == self.IndexStatus.FAILED
 
     def save(self, *args, **kwargs) -> None:
         """Keep the generated identifier stable once the resource exists."""

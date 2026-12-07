@@ -16,6 +16,7 @@ class ResourceSerializer(serializers.ModelSerializer):
     category_label = serializers.CharField(source="get_category_display", read_only=True)
     access_level_label = serializers.CharField(source="get_access_level_display", read_only=True)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
+    index_status_label = serializers.CharField(source="get_index_status_display", read_only=True)
     created_by_name = serializers.SerializerMethodField()
     updated_by_name = serializers.SerializerMethodField()
 
@@ -40,6 +41,11 @@ class ResourceSerializer(serializers.ModelSerializer):
             "status",
             "status_label",
             "published_at",
+            "index_status",
+            "index_status_label",
+            "index_error",
+            "indexed_at",
+            "last_index_attempt_at",
             "created_by",
             "created_by_name",
             "updated_by",
@@ -58,6 +64,11 @@ class ResourceSerializer(serializers.ModelSerializer):
             "status",
             "status_label",
             "published_at",
+            "index_status",
+            "index_status_label",
+            "index_error",
+            "indexed_at",
+            "last_index_attempt_at",
             "created_by",
             "created_by_name",
             "updated_by",
