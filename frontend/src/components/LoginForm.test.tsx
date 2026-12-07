@@ -59,6 +59,30 @@ test("shows a generic error when sign-in fails", async () => {
   expect(navigateTo).not.toHaveBeenCalled()
 })
 
+test("tells an unactivated account to activate and opens the resend form", async () => {
+  apiFetch.mockResolvedValue({
+    response: {
+      ok: false,
+      status: 401,
+      json: async () => ({ code: "account_not_verified" }),
+    },
+  })
+
+  render(<LoginForm title="Sign in" redirectTo="/" />)
+  fireEvent.change(screen.getByLabelText("Email or member ID"), {
+    target: { value: "reader@example.org" },
+  })
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret" } })
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }))
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Your account is not activated yet.")
+  expect(screen.queryByText(/Email or password is not correct/)).toBeNull()
+  expect(await screen.findByLabelText("Email you registered with")).toHaveValue(
+    "reader@example.org"
+  )
+  expect(navigateTo).not.toHaveBeenCalled()
+})
+
 test("explains a failed CSRF check instead of blaming the password", async () => {
   apiFetch.mockResolvedValue({ response: { ok: false, status: 403 } })
 

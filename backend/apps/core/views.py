@@ -109,7 +109,7 @@ class SessionProbeView(APIView):
         return super().dispatch(request, *args, **kwargs)
 
     def get(self, request):
-        serializer = UserSummarySerializer(request.user)
+        serializer = UserSummarySerializer(request.user, context={"request": request})
         return Response({"authenticated": True, "user": serializer.data})
 
 

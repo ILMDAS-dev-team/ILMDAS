@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react"
 import Link from "next/link"
+import { MaskedContact } from "@/components/MaskedContact"
 import { MemberRegistry } from "@/components/MemberRegistry"
 import { RequireRole } from "@/components/RequireRole"
 import { useAuth } from "@/context/AuthContext"
@@ -273,9 +274,10 @@ function RequestQueue() {
             {requests.map((request) => (
               <tr key={request.id}>
                 <td>
-                  {request.user.first_name} {request.user.last_name} ({request.user.username})
+                  <MaskedContact value={request.user.first_name} />{" "}
+                  <MaskedContact value={request.user.last_name} /> ({request.user.username})
                   <br />
-                  {request.user.email}
+                  <MaskedContact value={request.user.email} />
                 </td>
                 <td>{request.plan.name}</td>
                 <td>

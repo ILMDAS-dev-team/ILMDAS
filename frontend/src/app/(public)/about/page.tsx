@@ -1,8 +1,12 @@
-export default function AboutPage() {
-  return (
-    <section>
-      <h1>About</h1>
-      <p>Institutional pages will be edited in the website sprint.</p>
-    </section>
-  )
+import type { Metadata } from "next"
+import { AboutPage } from "@/components/AboutPage"
+
+export const metadata: Metadata = {
+  title: "About IQQO | ILMDAS",
+  description:
+    "Learn about the Oromia Research and Study Institute (IQQO), its vision, mission and core values, and the ILMDAS library and digital archive system.",
+}
+
+export default function AboutRoute() {
+  return <AboutPage />
 }

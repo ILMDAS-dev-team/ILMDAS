@@ -25,6 +25,11 @@ SAFE_MESSAGE = {
     "authentication_error": "Authentication is required.",
     # Same wording for unknown user, wrong password and inactive account.
     "invalid_credentials": "Sign-in failed. Check your details and try again.",
+    # Only after the right password, so it never reveals whether an email is registered.
+    "account_not_verified": (
+        "Your account is not activated yet. Open the activation link we emailed you, "
+        "or ask for a new one."
+    ),
     "authorization_error": "You do not have permission to do that.",
     "not_found": "The requested record was not found.",
     "conflict": "The request conflicts with the current record.",
@@ -46,6 +51,13 @@ class InvalidCredentials(AuthenticationFailed):
     default_code = "authentication_error"
 
 
+class AccountNotVerified(AuthenticationFailed):
+    """The password is right, but a self-registered account's email is not verified yet."""
+
+    default_detail = SAFE_MESSAGE["account_not_verified"]
+    default_code = "account_not_verified"
+
+
 class ServiceUnavailable(APIException):
     status_code = 503
     default_detail = SAFE_MESSAGE["unavailable"]
@@ -60,6 +72,8 @@ def classify(exc: Exception) -> tuple[str, int, object | None]:
         return "validation_error", 400, errors
     if isinstance(exc, SuspiciousOperation):
         return "validation_error", 400, None
+    if isinstance(exc, AccountNotVerified):
+        return "account_not_verified", 401, None
     if isinstance(exc, NotAuthenticated | AuthenticationFailed):
         return "authentication_error", 401, None
     if isinstance(exc, PermissionDenied):

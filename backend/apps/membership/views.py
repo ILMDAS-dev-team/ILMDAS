@@ -346,7 +346,9 @@ class MembershipRequestQueueView(StaffRequestMixin, APIView):
             .prefetch_related("documents")
             .order_by("created_at", "id")
         )
-        return Response(StaffMembershipRequestSerializer(queue, many=True).data)
+        return Response(
+            StaffMembershipRequestSerializer(queue, many=True, context={"request": request}).data
+        )
 
 
 class RecordPaymentView(StaffRequestMixin, APIView):
@@ -360,7 +362,9 @@ class RecordPaymentView(StaffRequestMixin, APIView):
             actor=request.user,
             request=request,
         )
-        return Response(StaffMembershipRequestSerializer(updated).data)
+        return Response(
+            StaffMembershipRequestSerializer(updated, context={"request": request}).data
+        )
 
 
 class StaffDocumentMixin(StaffRequestMixin):
@@ -404,7 +408,7 @@ class ApproveRequestView(StaffRequestMixin, APIView):
         approved, subscription = services.approve(
             self.get_request_or_404(pk), actor=request.user, request=request
         )
-        body = StaffMembershipRequestSerializer(approved).data
+        body = StaffMembershipRequestSerializer(approved, context={"request": request}).data
         body["subscription"] = SubscriptionSerializer(subscription).data
         return Response(body)
 
@@ -419,7 +423,9 @@ class RejectRequestView(StaffRequestMixin, APIView):
             reason=serializer.validated_data["reason"],
             request=request,
         )
-        return Response(StaffMembershipRequestSerializer(rejected).data)
+        return Response(
+            StaffMembershipRequestSerializer(rejected, context={"request": request}).data
+        )
 
 
 # ---- Member register (ILMDAS-32) ----

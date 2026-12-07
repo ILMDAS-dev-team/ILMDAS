@@ -33,6 +33,7 @@ from rest_framework.views import APIView
 from apps.accounts.constants import ROLE_MEMBER, ROLE_SYSTEM_ADMINISTRATOR
 from apps.accounts.emails import send_email_verification, send_staff_invite
 from apps.accounts.models import Role, UserAccountStatus, UserRole
+from apps.accounts.models import User as AccountUser
 from apps.accounts.password_reset import (
     complete_password_reset,
     invalidate_password_reset_tokens,
@@ -47,6 +48,7 @@ from apps.accounts.serializers import (
     AccountLinkSerializer,
     AssignRoleSerializer,
     LoginSerializer,
+    MemberDetailSerializer,
     PasswordChangeSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
@@ -64,7 +66,12 @@ from apps.accounts.tokens import (
     staff_invite_tokens,
 )
 from apps.audit.models import AuditOutcome, record_audit_event
-from apps.core.exceptions import Conflict, InvalidCredentials, ServiceUnavailable
+from apps.core.exceptions import (
+    AccountNotVerified,
+    Conflict,
+    InvalidCredentials,
+    ServiceUnavailable,
+)
 from apps.notifications.models import NotificationStatus
 
 from .throttling import (
@@ -103,7 +110,7 @@ class UserListView(APIView):
 
     def get(self, request):
         users = User.objects.all().order_by("username")
-        serializer = UserSummarySerializer(users, many=True)
+        serializer = UserSummarySerializer(users, many=True, context={"request": request})
         return Response(serializer.data)
 
 
@@ -113,7 +120,64 @@ class CurrentUserRolesView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        serializer = UserSummarySerializer(request.user)
+        serializer = UserSummarySerializer(request.user, context={"request": request})
+        return Response(serializer.data)
+
+
+class MemberListView(APIView):
+    """Active member directory (ILMDAS-36).
+
+    Any authenticated caller may list active members and narrow the list with
+    ``?search=`` on name, username or email. Contact fields are shown in full only
+    to authorized staff (librarian, administrator); every other caller sees masked
+    values. The endpoint requires authentication, so contact fields are never part
+    of an anonymous response. Pending, suspended, inactive and deactivated accounts
+    stay out of the directory until they are active again.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        members = (
+            User.objects.filter(
+                user_roles__role__code=ROLE_MEMBER,
+                status=UserAccountStatus.ACTIVE,
+            )
+            .distinct()
+            .prefetch_related("user_roles__role")
+            .order_by("username")
+        )
+        search = request.query_params.get("search", "").strip()
+        if search:
+            members = members.filter(
+                Q(username__icontains=search)
+                | Q(email__icontains=search)
+                | Q(first_name__icontains=search)
+                | Q(last_name__icontains=search)
+            )
+        serializer = UserSummarySerializer(members, many=True, context={"request": request})
+        return Response(serializer.data)
+
+
+class MemberDetailView(APIView):
+    """A member's profile (ILMDAS-36).
+
+    Only member accounts are addressable, so staff and administrator accounts can't
+    be discovered or read through this endpoint. The member sees their own full
+    contact details, authorized staff see full details, and every other
+    authenticated caller sees masked values. Ownership is taken from the
+    authenticated account, so changing the id in the URL cannot reveal another
+    member's full contact information.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, user_id: int):
+        member = get_object_or_404(
+            User.objects.filter(user_roles__role__code=ROLE_MEMBER).distinct(),
+            pk=user_id,
+        )
+        serializer = MemberDetailSerializer(member, context={"request": request})
         return Response(serializer.data)
 
 
@@ -249,6 +313,16 @@ def _login_username(identifier: str) -> str:
     return matches[0] if len(matches) == 1 else identifier
 
 
+def _unverified_account(username: str) -> AccountUser | None:
+    """A self-registered account still waiting for its email to be verified (ILMDAS-552).
+
+    Staff invites are pending too but have no usable password; they are left to the
+    generic refusal, since the person has no password to sign in with yet.
+    """
+    user = User.objects.filter(username=username, status=UserAccountStatus.PENDING).first()
+    return user if user is not None and user.has_usable_password() else None
+
+
 class LoginView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = [LoginRateThrottle]
@@ -265,7 +339,26 @@ class LoginView(APIView):
         username = serializer.validated_data["username"]
         password = serializer.validated_data["password"]
 
-        user = authenticate(request, username=_login_username(username), password=password)
+        login_name = _login_username(username)
+        unverified = _unverified_account(login_name)
+        if unverified is not None:
+            # Django refuses inactive accounts without saying why. Say so only when the
+            # password is right, so this never reveals whether an email is registered.
+            # One password check either way, as authenticate() does, so timing is alike.
+            if unverified.check_password(password):
+                record_audit_event(
+                    action="auth.login.failed",
+                    actor=username,
+                    object_type="user",
+                    object_id=str(unverified.id),
+                    details={"reason": "account_not_verified"},
+                    request=request,
+                    outcome=AuditOutcome.FAILURE,
+                )
+                raise AccountNotVerified()
+            user = None
+        else:
+            user = authenticate(request, username=login_name, password=password)
         if user is None:
             record_audit_event(
                 action="auth.login.failed",
@@ -285,7 +378,7 @@ class LoginView(APIView):
             object_id=str(user.id),
             request=request,
         )
-        data = UserProfileSerializer(user).data
+        data = UserProfileSerializer(user, context={"request": request}).data
         data["authenticated"] = True
         return Response(data)
 
@@ -309,7 +402,7 @@ class SessionView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        data = UserProfileSerializer(request.user).data
+        data = UserProfileSerializer(request.user, context={"request": request}).data
         data["authenticated"] = True
         return Response(data)
 
@@ -541,7 +634,7 @@ class StaffAccountCreateView(APIView):
                 )
         email_sent = _send_account_email(send_staff_invite, user, request, "account.invite")
 
-        body = UserSummarySerializer(user).data
+        body = UserSummarySerializer(user, context={"request": request}).data
         body["status"] = user.status
         body["email_sent"] = email_sent
         return Response(body, status=status.HTTP_201_CREATED)
