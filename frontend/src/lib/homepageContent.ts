@@ -264,6 +264,7 @@ export function fallbackHomepage(language: LanguageCode): HomepagePayload {
       },
     ],
     featuredResources: [],
+    catalogueResources: [],
     updates: [],
     membership: {
       title: translate(language, "section.membership.title"),
@@ -325,6 +326,10 @@ export function resolveHomepage(data: HomepagePayload, language: LanguageCode): 
     heritage: section(data.heritage, fallback.heritage),
     learning: section(data.learning, fallback.learning),
     categories: data.categories.length > 0 ? data.categories : fallback.categories,
+    featuredResources:
+      data.featuredResources.length > 0 ? data.featuredResources : fallback.featuredResources,
+    catalogueResources:
+      data.catalogueResources.length > 0 ? data.catalogueResources : fallback.catalogueResources,
     membership: {
       title: data.membership.title || fallback.membership.title,
       description: data.membership.description || fallback.membership.description,

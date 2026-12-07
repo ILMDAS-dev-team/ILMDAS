@@ -20,13 +20,28 @@ from .models import Resource
 
 EDITABLE_FIELDS = (
     "title",
+    "subtitle",
     "creator",
     "resource_type",
+    "edition",
     "publication_date",
+    "publisher",
+    "place_of_publication",
+    "isbn_issn",
     "language",
     "ownership",
     "category",
     "access_level",
+    "number_of_pages",
+    "physical_format",
+    "dimensions",
+    "illustrations",
+    "accompanying_materials",
+    "ddc_classification",
+    "ddc_description",
+    "abstract_description",
+    "notes",
+    "keywords",
 )
 
 

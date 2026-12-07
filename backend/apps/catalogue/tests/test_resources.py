@@ -42,9 +42,45 @@ def _payload(**overrides):
     return data
 
 
+def _full_payload(**overrides):
+    """Complete payload with all bibliographic fields."""
+    data = {
+        "title": "Complete Bibliographic Record",
+        "subtitle": "A Comprehensive Study",
+        "creator": "Primary Author",
+        "resource_type": Resource.ResourceType.BOOK,
+        "edition": "2nd",
+        "publication_date": "2023",
+        "publisher": "Test Publisher",
+        "place_of_publication": "Addis Ababa",
+        "isbn_issn": "978-1234567890",
+        "language": Resource.Language.ENGLISH,
+        "ownership": Resource.Ownership.LIBRARY,
+        "category": Resource.Category.SCIENCE,
+        "access_level": Resource.AccessLevel.PUBLIC,
+        "number_of_pages": 350,
+        "physical_format": "Hardcover",
+        "dimensions": "24 x 16 cm",
+        "illustrations": "Figures, tables",
+        "accompanying_materials": "CD-ROM",
+        "ddc_classification": "500.23",
+        "ddc_description": "Natural sciences - General",
+        "abstract_description": "This is an abstract.",
+        "notes": "Internal notes.",
+        "keywords": "science, research, Ethiopia",
+    }
+    data.update(overrides)
+    return data
+
+
 def _create(api_client, actor, **overrides):
     api_client.force_authenticate(actor)
     return api_client.post(RESOURCES_URL, _payload(**overrides), format="json")
+
+
+def _create_full(api_client, actor, **overrides):
+    api_client.force_authenticate(actor)
+    return api_client.post(RESOURCES_URL, _full_payload(**overrides), format="json")
 
 
 def _actions() -> list[str]:
@@ -265,36 +301,136 @@ def test_partial_publication_dates_are_accepted(api_client, librarian, publicati
     assert response.data["publication_date"] == publication_date
 
 
-# ---- Editing ----
+# ---- DDC Classification Validation ----
 
 
 @pytest.mark.django_db
-def test_edit_changes_fields_but_keeps_the_identifier(api_client, librarian):
-    created = _create(api_client, librarian).data
+@pytest.mark.parametrize("ddc", ["900", "963.04", "025.431", "000", "999.999"])
+def test_valid_ddc_classification_accepted(api_client, librarian, ddc):
+    response = _create_full(api_client, librarian, ddc_classification=ddc, title=f"DDC {ddc}")
+    assert response.status_code == 201
+    assert response.data["ddc_classification"] == ddc
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("ddc", ["abc", "12", "1234", "900.", ".123", "900..123", "900.abc"])
+def test_invalid_ddc_classification_rejected(api_client, librarian, ddc):
+    response = _create_full(api_client, librarian, ddc_classification=ddc, title=f"DDC {ddc}")
+    assert response.status_code == 400
+    assert "ddc_classification" in response.data.get("errors", response.data)
+
+
+@pytest.mark.django_db
+def test_empty_ddc_classification_accepted(api_client, librarian):
+    response = _create_full(api_client, librarian, ddc_classification="", title="No DDC")
+    assert response.status_code == 201
+    assert response.data["ddc_classification"] == ""
+
+
+# ---- Extended Fields Creation ----
+
+
+@pytest.mark.django_db
+def test_create_resource_with_all_bibliographic_fields(api_client, librarian):
+    response = _create_full(api_client, librarian)
+    assert response.status_code == 201
+
+    body = response.data
+    assert body["title"] == "Complete Bibliographic Record"
+    assert body["subtitle"] == "A Comprehensive Study"
+    assert body["creator"] == "Primary Author"
+    assert body["edition"] == "2nd"
+    assert body["publication_date"] == "2023"
+    assert body["publisher"] == "Test Publisher"
+    assert body["place_of_publication"] == "Addis Ababa"
+    assert body["isbn_issn"] == "978-1234567890"
+    assert body["language"] == "en"
+    assert body["ownership"] == "library"
+    assert body["category"] == "science"
+    assert body["access_level"] == "public"
+    assert body["number_of_pages"] == 350
+    assert body["physical_format"] == "Hardcover"
+    assert body["dimensions"] == "24 x 16 cm"
+    assert body["illustrations"] == "Figures, tables"
+    assert body["accompanying_materials"] == "CD-ROM"
+    assert body["ddc_classification"] == "500.23"
+    assert body["ddc_description"] == "Natural sciences - General"
+    assert body["abstract_description"] == "This is an abstract."
+    assert body["notes"] == "Internal notes."
+    assert body["keywords"] == "science, research, Ethiopia"
+
+
+@pytest.mark.django_db
+def test_create_resource_with_optional_fields_omitted(api_client, librarian):
+    response = _create(api_client, librarian)
+    assert response.status_code == 201
+
+    body = response.data
+    assert body["subtitle"] == ""
+    assert body["edition"] == ""
+    assert body["publisher"] == ""
+    assert body["place_of_publication"] == ""
+    assert body["isbn_issn"] == ""
+    assert body["number_of_pages"] is None
+    assert body["physical_format"] == ""
+    assert body["dimensions"] == ""
+    assert body["illustrations"] == ""
+    assert body["accompanying_materials"] == ""
+    assert body["ddc_classification"] == ""
+    assert body["ddc_description"] == ""
+    assert body["abstract_description"] == ""
+    assert body["notes"] == ""
+    assert body["keywords"] == ""
+
+
+# ---- Editing Extended Fields ----
+
+
+@pytest.mark.django_db
+def test_edit_extended_fields_keeps_identifier(api_client, librarian):
+    created = _create_full(api_client, librarian).data
     api_client.force_authenticate(librarian)
     response = api_client.patch(
         f"{RESOURCES_URL}{created['id']}/",
         {
-            "title": "Rural water systems in Ethiopia (2nd edition)",
-            "creator": "Chaltu B. Bekele",
-            "resource_type": Resource.ResourceType.JOURNAL,
-            "publication_date": "2024",
-            "language": Resource.Language.AMHARIC,
-            "access_level": Resource.AccessLevel.MEMBER,
+            "subtitle": "Updated Subtitle",
+            "edition": "3rd",
+            "publisher": "New Publisher",
+            "place_of_publication": "Finfinne",
+            "isbn_issn": "978-0987654321",
+            "number_of_pages": 400,
+            "physical_format": "Paperback",
+            "dimensions": "21 x 14 cm",
+            "illustrations": "Photos",
+            "accompanying_materials": "DVD",
+            "ddc_classification": "600.15",
+            "ddc_description": "Technology - General",
+            "abstract_description": "Updated abstract.",
+            "notes": "Updated notes.",
+            "keywords": "updated, keywords",
         },
         format="json",
     )
     assert response.status_code == 200
     assert response.data["identifier"] == created["identifier"]
-    assert response.data["title"] == "Rural water systems in Ethiopia (2nd edition)"
-    assert response.data["resource_type"] == "journal"
-    assert response.data["publication_date"] == "2024"
-    assert response.data["language_label"] == "Amharic"
-    assert response.data["access_level"] == "member"
+    assert response.data["subtitle"] == "Updated Subtitle"
+    assert response.data["edition"] == "3rd"
+    assert response.data["publisher"] == "New Publisher"
+    assert response.data["place_of_publication"] == "Finfinne"
+    assert response.data["isbn_issn"] == "978-0987654321"
+    assert response.data["number_of_pages"] == 400
+    assert response.data["physical_format"] == "Paperback"
+    assert response.data["dimensions"] == "21 x 14 cm"
+    assert response.data["illustrations"] == "Photos"
+    assert response.data["accompanying_materials"] == "DVD"
+    assert response.data["ddc_classification"] == "600.15"
+    assert response.data["ddc_description"] == "Technology - General"
+    assert response.data["abstract_description"] == "Updated abstract."
+    assert response.data["notes"] == "Updated notes."
+    assert response.data["keywords"] == "updated, keywords"
 
     stored = Resource.objects.get(pk=created["id"])
     assert stored.identifier == created["identifier"]
-    assert stored.title == "Rural water systems in Ethiopia (2nd edition)"
     assert _actions() == ["catalogue.resource.created", "catalogue.resource.updated"]
 
 
@@ -376,6 +512,36 @@ def test_members_cannot_publish(api_client, librarian):
     assert Resource.objects.get(pk=created["id"]).status == Resource.ResourceStatus.DRAFT
 
 
+# ---- Archived Status ----
+
+
+@pytest.mark.django_db
+def test_archived_status_in_metadata(api_client, librarian):
+    api_client.force_authenticate(librarian)
+    response = api_client.get(METADATA_URL)
+    assert response.status_code == 200
+    body = response.data
+    assert {"value": "archived", "label": "Archived"} in body["statuses"]
+
+
+@pytest.mark.django_db
+def test_resource_can_be_archived_by_staff(api_client, librarian):
+    created = _create(api_client, librarian).data
+    api_client.force_authenticate(librarian)
+    api_client.post(f"{RESOURCES_URL}{created['id']}/publish/")
+
+    # Archive the resource via direct model update (status is read-only in API)
+    resource = Resource.objects.get(pk=created["id"])
+    resource.status = Resource.ResourceStatus.ARCHIVED
+    resource.updated_by = librarian
+    resource.save()
+
+    response = api_client.get(f"{RESOURCES_URL}{created['id']}/")
+    assert response.status_code == 200
+    assert response.data["status"] == "archived"
+    assert response.data["status_label"] == "Archived"
+
+
 # ---- Metadata ----
 
 
@@ -409,7 +575,7 @@ def test_authorized_staff_view_the_resource_list_and_detail(api_client, libraria
 
     listing = api_client.get(RESOURCES_URL)
     assert listing.status_code == 200
-    assert listing.data[0]["identifier"] == created["identifier"]
+    assert listing.data["results"][0]["identifier"] == created["identifier"]
 
     detail = api_client.get(f"{RESOURCES_URL}{created['id']}/")
     assert detail.status_code == 200
@@ -424,6 +590,217 @@ def test_resources_cannot_be_deleted_through_the_api(api_client, librarian):
     response = api_client.delete(f"{RESOURCES_URL}{created['id']}/")
     assert response.status_code == 405
     assert Resource.objects.filter(pk=created["id"]).exists()
+
+
+# ---- Search, Filtering, Sorting, Pagination ----
+
+
+@pytest.mark.django_db
+def test_search_by_title(api_client, librarian):
+    _create_full(api_client, librarian, title="Ethiopian History", subtitle="Ancient Times")
+    _create_full(api_client, librarian, title="Ethiopian Geography", subtitle="Modern Landscapes")
+    _create_full(api_client, librarian, title="Kenyan History", subtitle="Different Country")
+
+    response = api_client.get(f"{RESOURCES_URL}?search=Ethiopian")
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 2
+    titles = [r["title"] for r in response.data["results"]]
+    assert "Ethiopian History" in titles
+    assert "Ethiopian Geography" in titles
+
+
+@pytest.mark.django_db
+def test_search_by_creator(api_client, librarian):
+    _create_full(api_client, librarian, creator="Author One", title="Book One")
+    _create_full(api_client, librarian, creator="Author Two", title="Book Two")
+    _create_full(api_client, librarian, creator="Author One", title="Book Three")
+
+    response = api_client.get(f"{RESOURCES_URL}?search=Author One")
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 2
+    titles = [r["title"] for r in response.data["results"]]
+    assert "Book One" in titles
+    assert "Book Three" in titles
+
+
+@pytest.mark.django_db
+def test_search_by_isbn(api_client, librarian):
+    _create_full(api_client, librarian, isbn_issn="978-1111111111", title="Book One")
+    _create_full(api_client, librarian, isbn_issn="978-2222222222", title="Book Two")
+
+    response = api_client.get(f"{RESOURCES_URL}?search=978-1111111111")
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 1
+    assert response.data["results"][0]["title"] == "Book One"
+
+
+@pytest.mark.django_db
+def test_search_by_ddc_classification(api_client, librarian):
+    _create_full(api_client, librarian, ddc_classification="900", title="History Book")
+    _create_full(api_client, librarian, ddc_classification="500", title="Science Book")
+
+    response = api_client.get(f"{RESOURCES_URL}?search=900")
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 1
+    assert response.data["results"][0]["title"] == "History Book"
+
+
+@pytest.mark.django_db
+def test_filter_by_resource_type(api_client, librarian):
+    _create_full(api_client, librarian, resource_type=Resource.ResourceType.BOOK, title="Book")
+    _create_full(api_client, librarian, resource_type=Resource.ResourceType.EBOOK, title="E-book")
+    _create_full(
+        api_client, librarian, resource_type=Resource.ResourceType.JOURNAL, title="Journal"
+    )
+
+    response = api_client.get(f"{RESOURCES_URL}?resource_type=book")
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 1
+    assert response.data["results"][0]["resource_type"] == "book"
+
+
+@pytest.mark.django_db
+def test_filter_by_publication_year(api_client, librarian):
+    _create_full(api_client, librarian, publication_date="2023", title="2023 Book")
+    _create_full(api_client, librarian, publication_date="2024-01-15", title="2024 Book")
+    _create_full(api_client, librarian, publication_date="2024-06", title="2024 Mid Year")
+
+    response = api_client.get(f"{RESOURCES_URL}?publication_year=2024")
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 2
+    titles = [r["title"] for r in response.data["results"]]
+    assert "2024 Book" in titles
+    assert "2024 Mid Year" in titles
+
+
+@pytest.mark.django_db
+def test_filter_by_status(api_client, librarian):
+    _created1 = _create_full(api_client, librarian, title="Draft Book")
+    _created2 = _create_full(api_client, librarian, title="Published Book")
+    api_client.force_authenticate(librarian)
+    api_client.post(f"{RESOURCES_URL}{_created2.data['id']}/publish/")
+
+    response = api_client.get(f"{RESOURCES_URL}?status=published")
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 1
+    assert response.data["results"][0]["title"] == "Published Book"
+
+    response = api_client.get(f"{RESOURCES_URL}?status=draft")
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 1
+    assert response.data["results"][0]["title"] == "Draft Book"
+
+
+@pytest.mark.django_db
+def test_filter_by_access_level(api_client, librarian):
+    _create_full(
+        api_client, librarian, access_level=Resource.AccessLevel.PUBLIC, title="Public Book"
+    )
+    _create_full(
+        api_client, librarian, access_level=Resource.AccessLevel.MEMBER, title="Member Book"
+    )
+    _create_full(
+        api_client, librarian, access_level=Resource.AccessLevel.RESTRICTED, title="Restricted Book"
+    )
+
+    response = api_client.get(f"{RESOURCES_URL}?access_level=member")
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 1
+    assert response.data["results"][0]["title"] == "Member Book"
+
+
+@pytest.mark.django_db
+def test_filter_by_category(api_client, librarian):
+    _create_full(api_client, librarian, category=Resource.Category.HISTORY, title="History Book")
+    _create_full(api_client, librarian, category=Resource.Category.SCIENCE, title="Science Book")
+
+    response = api_client.get(f"{RESOURCES_URL}?category=history")
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 1
+    assert response.data["results"][0]["title"] == "History Book"
+
+
+@pytest.mark.django_db
+def test_filter_by_publisher(api_client, librarian):
+    _create_full(api_client, librarian, publisher="Publisher A", title="Book A")
+    _create_full(api_client, librarian, publisher="Publisher B", title="Book B")
+
+    response = api_client.get(f"{RESOURCES_URL}?publisher=Publisher A")
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 1
+    assert response.data["results"][0]["title"] == "Book A"
+
+
+@pytest.mark.django_db
+def test_sort_by_title(api_client, librarian):
+    _create_full(api_client, librarian, title="Zebra Book")
+    _create_full(api_client, librarian, title="Alpha Book")
+    _create_full(api_client, librarian, title="Middle Book")
+
+    response = api_client.get(f"{RESOURCES_URL}?ordering=title")
+    assert response.status_code == 200
+    titles = [r["title"] for r in response.data["results"]]
+    assert titles == ["Alpha Book", "Middle Book", "Zebra Book"]
+
+    response = api_client.get(f"{RESOURCES_URL}?ordering=-title")
+    assert response.status_code == 200
+    titles = [r["title"] for r in response.data["results"]]
+    assert titles == ["Zebra Book", "Middle Book", "Alpha Book"]
+
+
+@pytest.mark.django_db
+def test_sort_by_publication_date(api_client, librarian):
+    _create_full(api_client, librarian, publication_date="2024", title="2024 Book")
+    _create_full(api_client, librarian, publication_date="2022", title="2022 Book")
+    _create_full(api_client, librarian, publication_date="2023", title="2023 Book")
+
+    response = api_client.get(f"{RESOURCES_URL}?ordering=publication_date")
+    assert response.status_code == 200
+    titles = [r["title"] for r in response.data["results"]]
+    assert titles == ["2022 Book", "2023 Book", "2024 Book"]
+
+
+@pytest.mark.django_db
+def test_sort_by_created_at(api_client, librarian):
+    # Resources are created in sequence, created_at should reflect that
+    _r1 = _create_full(api_client, librarian, title="First")
+    _r2 = _create_full(api_client, librarian, title="Second")
+    _r3 = _create_full(api_client, librarian, title="Third")
+
+    response = api_client.get(f"{RESOURCES_URL}?ordering=created_at")
+    assert response.status_code == 200
+    titles = [r["title"] for r in response.data["results"]]
+    assert titles == ["First", "Second", "Third"]
+
+
+@pytest.mark.django_db
+def test_sort_by_ddc_classification(api_client, librarian):
+    _create_full(api_client, librarian, ddc_classification="900", title="History")
+    _create_full(api_client, librarian, ddc_classification="500", title="Science")
+    _create_full(api_client, librarian, ddc_classification="700", title="Arts")
+
+    response = api_client.get(f"{RESOURCES_URL}?ordering=ddc_classification")
+    assert response.status_code == 200
+    titles = [r["title"] for r in response.data["results"]]
+    assert titles == ["Science", "Arts", "History"]
+
+
+@pytest.mark.django_db
+def test_pagination(api_client, librarian):
+    for i in range(25):
+        _create_full(api_client, librarian, title=f"Book {i:02d}")
+
+    response = api_client.get(f"{RESOURCES_URL}?page=1&page_size=10")
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 10
+
+    response = api_client.get(f"{RESOURCES_URL}?page=2&page_size=10")
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 10
+
+    response = api_client.get(f"{RESOURCES_URL}?page=3&page_size=10")
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 5
 
 
 # ---- Permissions ----

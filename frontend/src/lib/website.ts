@@ -40,6 +40,34 @@ export type FeaturedResource = {
   accessStatus: string
 }
 
+export type CatalogueResource = {
+  id?: number
+  identifier: string
+  title: string
+  subtitle?: string
+  creator: string
+  resourceType: string
+  resourceTypeLabel: string
+  edition?: string
+  publicationDate: string
+  publisher?: string
+  placeOfPublication?: string
+  isbnIssn?: string
+  language: string
+  languageLabel: string
+  numberOfPages?: string
+  physicalFormat?: string
+  dimensions?: string
+  illustrations?: string
+  accompanyingMaterials?: string
+  ddcClassification?: string
+  ddcDescription?: string
+  abstractDescription?: string
+  thumbnailPath: string
+  detailPath: string
+  publishedAt: string | null
+}
+
 export type InstitutionalUpdate = {
   id?: number
   kind: string
@@ -69,6 +97,7 @@ export type HomepagePayload = {
   learning: HomeSection
   categories: ResourceCategory[]
   featuredResources: FeaturedResource[]
+  catalogueResources: CatalogueResource[]
   updates: InstitutionalUpdate[]
   membership: { title: string; description: string; path: string }
   footer: { description: string; groups: Record<string, FooterLink[]> }

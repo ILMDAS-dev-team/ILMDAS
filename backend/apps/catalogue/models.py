@@ -40,6 +40,21 @@ def validate_publication_date(value: str) -> None:
     )
 
 
+def validate_ddc_classification(value: str) -> None:
+    """Validate Dewey Decimal Classification number format.
+
+    Accepts standard DDC notation: 3 digits, optionally followed by a decimal point
+    and additional digits (e.g., "900", "963.04", "025.431").
+    """
+    if not value:
+        return
+    # DDC format: 3 digits, optionally followed by . and more digits
+    if not re.match(r"^\d{3}(\.\d+)?$", value):
+        raise ValidationError(
+            "Enter a valid DDC classification number (e.g., 900, 963.04, 025.431)."
+        )
+
+
 class Resource(models.Model):
     """One catalogue resource (ILMDAS-37).
 
@@ -89,6 +104,7 @@ class Resource(models.Model):
     class ResourceStatus(models.TextChoices):
         DRAFT = "draft", "Draft"
         PUBLISHED = "published", "Published"
+        ARCHIVED = "archived", "Archived"
 
     class IndexStatus(models.TextChoices):
         """The last search-index attempt for an approved (published) resource."""
@@ -105,8 +121,12 @@ class Resource(models.Model):
         help_text="Server-generated, stable resource identifier.",
     )
     title = models.CharField(max_length=255)
-    creator = models.CharField(max_length=255, blank=True)
+    subtitle = models.CharField(max_length=255, blank=True, default="")
+    creator = models.CharField(
+        max_length=255, blank=True, default="", help_text="Primary author/creator"
+    )
     resource_type = models.CharField(max_length=32, choices=ResourceType.choices)
+    edition = models.CharField(max_length=50, blank=True, default="")
     publication_date = models.CharField(
         max_length=10,
         blank=True,
@@ -114,6 +134,9 @@ class Resource(models.Model):
         validators=[validate_publication_date],
         help_text="A year (YYYY), year and month (YYYY-MM), or full date (YYYY-MM-DD).",
     )
+    publisher = models.CharField(max_length=255, blank=True, default="")
+    place_of_publication = models.CharField(max_length=255, blank=True, default="")
+    isbn_issn = models.CharField(max_length=50, blank=True, default="", help_text="ISBN or ISSN")
     language = models.CharField(max_length=8, choices=Language.choices, blank=True, default="")
     ownership = models.CharField(
         max_length=16,
@@ -140,6 +163,29 @@ class Resource(models.Model):
         db_index=True,
     )
     published_at = models.DateTimeField(null=True, blank=True)
+
+    # Physical description
+    number_of_pages = models.PositiveIntegerField(null=True, blank=True)
+    physical_format = models.CharField(max_length=100, blank=True, default="")
+    dimensions = models.CharField(max_length=100, blank=True, default="")
+    illustrations = models.CharField(max_length=255, blank=True, default="")
+    accompanying_materials = models.CharField(max_length=255, blank=True, default="")
+
+    # Classification
+    ddc_classification = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        validators=[validate_ddc_classification],
+        help_text="Dewey Decimal Classification number (e.g., 900, 963.04, 025.431).",
+    )
+    ddc_description = models.CharField(max_length=255, blank=True, default="")
+
+    # Additional metadata
+    abstract_description = models.TextField(blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+    keywords = models.CharField(max_length=500, blank=True, default="")
+
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -173,7 +219,13 @@ class Resource(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
-        indexes = [models.Index(fields=["status", "resource_type", "access_level"])]
+        indexes = [
+            models.Index(fields=["status", "resource_type", "access_level"]),
+            models.Index(fields=["ddc_classification"]),
+            models.Index(fields=["publication_date"]),
+            models.Index(fields=["resource_type", "status"]),
+            models.Index(fields=["title"]),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(access_level__in=["public", "member", "staff", "restricted"]),

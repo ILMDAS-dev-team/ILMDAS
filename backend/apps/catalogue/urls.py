@@ -3,10 +3,11 @@
 from django.urls import path
 from rest_framework.routers import SimpleRouter
 
-from .views import ResourceAccessView, ResourceViewSet
+from .views import PublicResourceViewSet, ResourceAccessView, ResourceViewSet
 
 router = SimpleRouter()
 router.register("resources", ResourceViewSet, basename="catalogue-resource")
+router.register("public/resources", PublicResourceViewSet, basename="catalogue-public-resource")
 
 urlpatterns = [
     # Open to everyone: can this account read the resource (ILMDAS-547)?

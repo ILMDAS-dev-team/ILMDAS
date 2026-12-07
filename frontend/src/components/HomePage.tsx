@@ -19,6 +19,7 @@ export function HomePage() {
   const featured = homepage.featuredResources.filter(
     (resource) => resource.accessStatus !== "restricted"
   )
+  const catalogueResources = homepage.catalogueResources
 
   return (
     <>
@@ -101,6 +102,40 @@ export function HomePage() {
           <p className="empty-state">{t("state.noFeatured")}</p>
         )}
       </section>
+
+      {catalogueResources.length > 0 ? (
+        <section className="home-section" aria-labelledby="catalogue-title">
+          <SectionHeading
+            id="catalogue-title"
+            title={t("section.catalogue.title")}
+            subtitle={t("section.catalogue.subtitle")}
+          />
+          <div className="card-grid card-grid--featured">
+            {catalogueResources.map((resource, index) => (
+              <ResourceCard
+                key={`${resource.identifier}-${index}`}
+                resource={{
+                  id: resource.id,
+                  title: resource.title,
+                  resourceType: resource.resourceType,
+                  source: "catalogue",
+                  sourceId: resource.identifier,
+                  description: resource.abstractDescription || resource.subtitle || "",
+                  detailPath: resource.detailPath,
+                  thumbnailPath: resource.thumbnailPath,
+                  accessStatus: "public",
+                }}
+              />
+            ))}
+          </div>
+          <div className="view-all-link">
+            <Link className="text-link" href="/catalogue">
+              {t("section.catalogue.viewAll")}
+              <Icon name="arrow" width={16} height={16} />
+            </Link>
+          </div>
+        </section>
+      ) : null}
 
       <section className="heritage-section" aria-labelledby="heritage-title">
         <div className="heritage-intro">

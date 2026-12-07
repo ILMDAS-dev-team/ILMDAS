@@ -19,6 +19,8 @@ class ResourceSerializer(serializers.ModelSerializer):
     index_status_label = serializers.CharField(source="get_index_status_display", read_only=True)
     created_by_name = serializers.SerializerMethodField()
     updated_by_name = serializers.SerializerMethodField()
+    detail_path = serializers.SerializerMethodField()
+    thumbnail_path = serializers.SerializerMethodField()
 
     class Meta:
         model = Resource
@@ -26,10 +28,15 @@ class ResourceSerializer(serializers.ModelSerializer):
             "id",
             "identifier",
             "title",
+            "subtitle",
             "creator",
             "resource_type",
             "resource_type_label",
+            "edition",
             "publication_date",
+            "publisher",
+            "place_of_publication",
+            "isbn_issn",
             "language",
             "language_label",
             "ownership",
@@ -41,6 +48,16 @@ class ResourceSerializer(serializers.ModelSerializer):
             "status",
             "status_label",
             "published_at",
+            "number_of_pages",
+            "physical_format",
+            "dimensions",
+            "illustrations",
+            "accompanying_materials",
+            "ddc_classification",
+            "ddc_description",
+            "abstract_description",
+            "notes",
+            "keywords",
             "index_status",
             "index_status_label",
             "index_error",
@@ -52,6 +69,8 @@ class ResourceSerializer(serializers.ModelSerializer):
             "updated_by_name",
             "created_at",
             "updated_at",
+            "detail_path",
+            "thumbnail_path",
         ]
         read_only_fields = [
             "id",
@@ -75,6 +94,8 @@ class ResourceSerializer(serializers.ModelSerializer):
             "updated_by_name",
             "created_at",
             "updated_at",
+            "detail_path",
+            "thumbnail_path",
         ]
 
     def get_created_by_name(self, obj: Resource) -> str | None:
@@ -82,3 +103,9 @@ class ResourceSerializer(serializers.ModelSerializer):
 
     def get_updated_by_name(self, obj: Resource) -> str | None:
         return obj.updated_by.get_username() if obj.updated_by else None
+
+    def get_detail_path(self, obj: Resource) -> str:
+        return f"/catalogue/resources/{obj.id}/"
+
+    def get_thumbnail_path(self, obj: Resource) -> str:
+        return ""

@@ -10,6 +10,8 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
+from rest_framework.filters import OrderingFilter, SearchFilter
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -22,11 +24,50 @@ from .models import Resource
 from .serializers import ResourceSerializer
 
 
+class ResourcePagination(PageNumberPagination):
+    page_size = 20
+    max_page_size = 100
+    page_size_query_param = "page_size"
+
+
 def _options(choices) -> list[dict[str, str]]:
     return [{"value": value, "label": label} for value, label in choices]
 
 
+class ResourceFilterMixin:
+    """Mixin to add search, filtering, and ordering to catalogue views."""
+
+    search_fields = [
+        "title",
+        "subtitle",
+        "creator",
+        "isbn_issn",
+        "ddc_classification",
+        "publisher",
+        "keywords",
+    ]
+    filterset_fields = {
+        "resource_type": ["exact"],
+        "publication_date": ["exact", "icontains"],
+        "status": ["exact"],
+        "access_level": ["exact"],
+        "category": ["exact"],
+        "language": ["exact"],
+        "ownership": ["exact"],
+    }
+    ordering_fields = [
+        "title",
+        "publication_date",
+        "created_at",
+        "updated_at",
+        "ddc_classification",
+        "creator",
+    ]
+    ordering = ["-created_at", "-id"]
+
+
 class ResourceViewSet(
+    ResourceFilterMixin,
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
     mixins.CreateModelMixin,
@@ -43,6 +84,38 @@ class ResourceViewSet(
     serializer_class = ResourceSerializer
     permission_classes = [IsAuthenticated, HasRole]
     required_roles = CATALOGUE_MANAGER_ROLES
+    filter_backends = [SearchFilter, OrderingFilter]
+    pagination_class = ResourcePagination
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+
+        # Additional filtering via query parameters
+        resource_type = self.request.query_params.get("resource_type")
+        if resource_type:
+            queryset = queryset.filter(resource_type=resource_type)
+
+        publication_year = self.request.query_params.get("publication_year")
+        if publication_year:
+            queryset = queryset.filter(publication_date__startswith=publication_year)
+
+        status = self.request.query_params.get("status")
+        if status:
+            queryset = queryset.filter(status=status)
+
+        access_level = self.request.query_params.get("access_level")
+        if access_level:
+            queryset = queryset.filter(access_level=access_level)
+
+        category = self.request.query_params.get("category")
+        if category:
+            queryset = queryset.filter(category=category)
+
+        publisher = self.request.query_params.get("publisher")
+        if publisher:
+            queryset = queryset.filter(publisher__icontains=publisher)
+
+        return queryset
 
     def perform_create(self, serializer):
         resource = services.create_resource(
@@ -89,6 +162,60 @@ class ResourceViewSet(
         """
         resource = services.reindex_resource(self.get_object(), actor=request.user, request=request)
         return Response(self.get_serializer(resource).data)
+
+
+class PublicResourceViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Public read-only access to published catalogue resources with public access level."""
+
+    serializer_class = ResourceSerializer
+    permission_classes = [AllowAny]
+    filter_backends = [SearchFilter, OrderingFilter]
+    pagination_class = ResourcePagination
+
+    search_fields = [
+        "title",
+        "subtitle",
+        "creator",
+        "isbn_issn",
+        "ddc_classification",
+        "publisher",
+        "keywords",
+    ]
+    ordering_fields = [
+        "title",
+        "publication_date",
+        "created_at",
+        "updated_at",
+        "ddc_classification",
+        "creator",
+    ]
+    ordering = ["-published_at", "-id"]
+
+    def get_queryset(self):
+        """Only published resources with public access level."""
+        queryset = Resource.objects.filter(
+            status=Resource.ResourceStatus.PUBLISHED,
+            access_level=Resource.AccessLevel.PUBLIC,
+        ).select_related("created_by", "updated_by")
+
+        # Filtering
+        resource_type = self.request.query_params.get("resource_type")
+        if resource_type:
+            queryset = queryset.filter(resource_type=resource_type)
+
+        publication_year = self.request.query_params.get("publication_year")
+        if publication_year:
+            queryset = queryset.filter(publication_date__startswith=publication_year)
+
+        category = self.request.query_params.get("category")
+        if category:
+            queryset = queryset.filter(category=category)
+
+        return queryset
 
 
 class ResourceAccessView(APIView):

@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import Link from "next/link"
 import { useLanguage } from "@/context/LanguageContext"
 import type { PopularSearch } from "@/lib/website"
@@ -11,9 +12,10 @@ type SearchBarProps = {
   popularSearches?: PopularSearch[]
   category?: string
   variant?: "hero" | "section"
+  onSearch?: (query: string) => void
+  initialValue?: string
 }
 
-/** Searches the existing OPAC route; no duplicate search implementation. */
 export function SearchBar({
   label,
   placeholder,
@@ -21,11 +23,27 @@ export function SearchBar({
   popularSearches = [],
   category,
   variant = "hero",
+  onSearch,
+  initialValue = "",
 }: SearchBarProps) {
   const { t } = useLanguage()
+  const [query, setQuery] = useState(initialValue)
+
+  const handleSubmit = (e: React.FormEvent) => {
+    if (onSearch) {
+      e.preventDefault()
+      onSearch(query.trim())
+    }
+  }
+
   return (
     <div className={`search-bar search-bar--${variant}`}>
-      <form action="/opac" method="get" role="search">
+      <form
+        onSubmit={handleSubmit}
+        action={onSearch ? undefined : "/opac"}
+        method={onSearch ? undefined : "get"}
+        role="search"
+      >
         <label className="search-bar-label" htmlFor={`search-${variant}`}>
           {label}
         </label>
@@ -36,6 +54,8 @@ export function SearchBar({
             type="search"
             placeholder={placeholder}
             autoComplete="off"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
           />
           {category ? <input type="hidden" name="category" value={category} /> : null}
           <button type="submit">{buttonLabel}</button>

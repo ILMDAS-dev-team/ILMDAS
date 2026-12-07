@@ -45,6 +45,41 @@ def _section_payload(section: ContentSection, language: str) -> dict[str, Any]:
     }
 
 
+def _resource_payload(resource, language: str) -> dict[str, Any]:
+    """Serialize a catalogue resource for the public homepage."""
+    from django.template.defaultfilters import truncatewords
+
+    return {
+        "id": resource.id,
+        "identifier": resource.identifier,
+        "title": resource.title,
+        "subtitle": resource.subtitle,
+        "creator": resource.creator,
+        "resourceType": resource.resource_type,
+        "resourceTypeLabel": resource.get_resource_type_display(),
+        "edition": resource.edition,
+        "publicationDate": resource.publication_date,
+        "publisher": resource.publisher,
+        "placeOfPublication": resource.place_of_publication,
+        "isbnIssn": resource.isbn_issn,
+        "language": resource.language,
+        "languageLabel": resource.get_language_display(),
+        "numberOfPages": resource.number_of_pages,
+        "physicalFormat": resource.physical_format,
+        "dimensions": resource.dimensions,
+        "illustrations": resource.illustrations,
+        "accompanyingMaterials": resource.accompanying_materials,
+        "ddcClassification": resource.ddc_classification,
+        "ddcDescription": resource.ddc_description,
+        "abstractDescription": truncatewords(resource.abstract_description, 30)
+        if resource.abstract_description
+        else "",
+        "thumbnailPath": "",
+        "detailPath": f"/catalogue/resources/{resource.id}/",
+        "publishedAt": resource.published_at.isoformat() if resource.published_at else None,
+    }
+
+
 def build_homepage_payload(language: str) -> dict[str, Any]:
     """Return only public, approved content; never include restricted resources."""
     sections: dict[str, dict[str, Any]] = {
@@ -127,6 +162,19 @@ def build_homepage_payload(language: str) -> dict[str, Any]:
         )[:PUBLIC_LIST_LIMIT]
     ]
 
+    # Public catalogue resources (published, public access level)
+    from apps.catalogue.models import Resource
+
+    catalogue_resources = [
+        _resource_payload(resource, language)
+        for resource in Resource.objects.filter(
+            status=Resource.ResourceStatus.PUBLISHED,
+            access_level=Resource.AccessLevel.PUBLIC,
+        )
+        .select_related("created_by", "updated_by")
+        .order_by("-published_at", "-id")[:PUBLIC_LIST_LIMIT]
+    ]
+
     updates = [
         {
             "id": item.id,
@@ -163,6 +211,7 @@ def build_homepage_payload(language: str) -> dict[str, Any]:
         "learning": sections[ContentSection.Kind.LEARNING],
         "categories": categories,
         "featuredResources": featured,
+        "catalogueResources": catalogue_resources,
         "updates": updates,
         "membership": membership,
         "footer": {"description": footer_description, "groups": footer_groups},
