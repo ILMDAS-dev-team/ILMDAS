@@ -138,12 +138,17 @@ def mask_email(value: Any) -> Any:
 
 
 def mask_phone(value: Any) -> Any:
-    """``+251912345`` -> ``+2519***45`` (keeps the country prefix and last digits)."""
+    """``+251912345`` -> ``********45`` (keeps only the last two digits).
+
+    Earlier rules kept a country prefix and most of the number, which left the value
+    effectively guessable. Since this is the only protection for non-staff callers,
+    hide everything except the last two digits.
+    """
 
     if not isinstance(value, str) or not value.strip():
         return value
     text = value.strip()
-    return _mask_keeping_edges(text, 5, 2)
+    return _mask_keeping_edges(text, 0, 2)
 
 
 def mask_address(value: Any) -> Any:

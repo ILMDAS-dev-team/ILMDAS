@@ -41,6 +41,7 @@ from apps.accounts.serializers import (
 from apps.accounts.testing import make_user
 from apps.membership.models import MembershipPlan, MembershipRequest
 from apps.membership.serializers import StaffMembershipRequestSerializer
+from apps.membership.testing import make_plan
 
 FULL_EMAIL = "chaltu@example.org"
 
@@ -78,12 +79,13 @@ def test_mask_email_handles_missing_and_malformed_safely(value):
         assert masked != value.strip()
 
 
-def test_mask_phone_keeps_prefix_and_last_digits():
-    assert mask_phone("+251912345") == "+2519***45"
-    assert mask_phone("+251987654") == "+2519***54"
+def test_mask_phone_keeps_only_the_last_two_digits():
+    assert mask_phone("+251912345") == "********45"
+    assert mask_phone("+251987654") == "********54"
+    assert mask_phone("1234") == "**34"
 
 
-@pytest.mark.parametrize("value", [None, "", "12", "1234"])
+@pytest.mark.parametrize("value", [None, "", "12"])
 def test_mask_phone_handles_short_and_missing(value):
     masked = mask_phone(value)
     if not value:
@@ -308,6 +310,43 @@ def test_member_detail_other_record_is_masked(api_client):
     assert response.status_code == 200
     assert response.data["email"] == "ch****@example.org"
     assert response.data["first_name"] == "C*****"
+    # Account state and roles are not part of another member's directory entry.
+    assert "status" not in response.data
+    assert "roles" not in response.data
+
+
+@pytest.mark.django_db
+def test_member_detail_does_not_expose_staff_accounts(api_client):
+    member = make_user("m", ROLE_MEMBER)
+    staff = make_user("staff", ROLE_LIBRARIAN, email=FULL_EMAIL)
+    api_client.force_authenticate(member)
+    response = api_client.get(f"/api/v1/members/{staff.pk}/")
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_member_list_excludes_inactive_accounts(api_client):
+    member = make_user("m", ROLE_MEMBER)
+    inactive = make_user("inactive", ROLE_MEMBER, email=FULL_EMAIL)
+    inactive.status = "suspended"
+    inactive.save(update_fields=["status"])
+    api_client.force_authenticate(member)
+    response = api_client.get("/api/v1/members/")
+    assert response.status_code == 200
+    usernames = {item["username"] for item in response.data}
+    assert "inactive" not in usernames
+    assert "m" in usernames
+
+
+@pytest.mark.django_db
+def test_member_list_search_narrows_the_directory(api_client):
+    member = make_user("m", ROLE_MEMBER)
+    make_user("chaltu", ROLE_MEMBER, email=FULL_EMAIL)
+    make_user("other", ROLE_MEMBER)
+    api_client.force_authenticate(member)
+    response = api_client.get("/api/v1/members/", {"search": "chaltu"})
+    assert response.status_code == 200
+    assert [item["username"] for item in response.data] == ["chaltu"]
 
 
 @pytest.mark.django_db
@@ -363,9 +402,7 @@ def _paid_request_for(user, plan):
 
 @pytest.mark.django_db
 def test_staff_queue_masks_applicant_for_a_manager():
-    plan = MembershipPlan.objects.create(
-        name="Standard", slug="standard", price=Decimal("250.00"), duration_months=12
-    )
+    plan = make_plan(name="Standard", slug="standard", price=Decimal("250.00"), duration_months=12)
     applicant = make_user("applicant", email=FULL_EMAIL, first_name="Chaltu", last_name="Bekele")
     membership_request = _paid_request_for(applicant, plan)
     manager = make_user("mgr", ROLE_MANAGER)
@@ -380,9 +417,7 @@ def test_staff_queue_masks_applicant_for_a_manager():
 
 @pytest.mark.django_db
 def test_staff_queue_shows_full_applicant_for_a_librarian():
-    plan = MembershipPlan.objects.create(
-        name="Standard", slug="standard", price=Decimal("250.00"), duration_months=12
-    )
+    plan = make_plan(name="Standard", slug="standard", price=Decimal("250.00"), duration_months=12)
     applicant = make_user("applicant", email=FULL_EMAIL, first_name="Chaltu")
     membership_request = _paid_request_for(applicant, plan)
     librarian = make_user("lib", ROLE_LIBRARIAN)
@@ -419,9 +454,7 @@ def test_public_homepage_payload_has_no_contact_fields(api_client):
 
 @pytest.mark.django_db
 def test_public_membership_plans_have_no_contact_fields(api_client):
-    MembershipPlan.objects.create(
-        name="Standard", slug="standard", price=Decimal("250.00"), duration_months=12
-    )
+    make_plan(name="Standard", slug="standard", price=Decimal("250.00"), duration_months=12)
     response = api_client.get("/api/v1/membership/plans/")
     assert response.status_code == 200
     for plan in response.data:

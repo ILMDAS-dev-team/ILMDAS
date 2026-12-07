@@ -3,7 +3,7 @@ import { isMaskedContact, isMissingContact } from "./contact"
 describe("isMaskedContact", () => {
   test("detects a backend-masked value", () => {
     expect(isMaskedContact("ch****@example.org")).toBe(true)
-    expect(isMaskedContact("+2519***45")).toBe(true)
+    expect(isMaskedContact("********45")).toBe(true)
   })
 
   test("a full value is not masked", () => {

@@ -7,7 +7,14 @@
  * can label it clearly; it never decides visibility itself.
  */
 
-/** True when a contact value has been masked by the backend (contains `*`). */
+/**
+ * True when a contact value has been masked by the backend (contains `*`).
+ *
+ * This is a best-effort display hint, not a trust signal: a real value could in
+ * principle contain an asterisk, and the backend is the only authority on whether
+ * a caller may see the full value. It is used solely to label masked output so a
+ * reader does not mistake it for the real value.
+ */
 export function isMaskedContact(value: string | null | undefined): boolean {
   if (!value) return false
   return value.includes("*")
