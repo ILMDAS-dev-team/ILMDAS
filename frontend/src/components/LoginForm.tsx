@@ -4,11 +4,24 @@ import Link from "next/link"
 import { FormEvent, useState } from "react"
 import { apiFetch, csrfHeader, ensureCsrfCookie } from "@/lib/api"
 import { navigateTo } from "@/lib/navigation"
+import { ResendVerificationForm } from "@/components/ResendVerificationForm"
 
 const GENERIC_ERROR = "Email or password is not correct. Try again."
 // 403 here means the CSRF check failed (missing or stale token), not bad credentials.
 const SESSION_ERROR = "Your session has expired. Reload the page and try again."
 const RATE_LIMIT_ERROR = "Too many attempts. Wait a few minutes and try again."
+// The API sends this only after the right password, so it reveals nothing to others.
+const NOT_VERIFIED_ERROR =
+  "Your account is not activated yet. Open the activation link we emailed you, or send a new one below."
+
+async function errorCode(response: Response): Promise<string | null> {
+  try {
+    const body = (await response.json()) as { code?: unknown }
+    return typeof body.code === "string" ? body.code : null
+  } catch {
+    return null
+  }
+}
 
 type LoginFormProps = {
   title: string
@@ -27,6 +40,8 @@ export function LoginForm({ title, redirectTo }: LoginFormProps) {
   const [loading, setLoading] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [error, setError] = useState<string | null>(null)
+  // Set when sign-in finds the account not activated: opens the resend form.
+  const [resendEmail, setResendEmail] = useState<string | null>(null)
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -53,6 +68,12 @@ export function LoginForm({ title, redirectTo }: LoginFormProps) {
         body: JSON.stringify({ username: username.trim(), password }),
       })
       if (!response.ok) {
+        if (response.status === 401 && (await errorCode(response)) === "account_not_verified") {
+          setError(NOT_VERIFIED_ERROR)
+          const identifier = username.trim()
+          setResendEmail(identifier.includes("@") ? identifier : "")
+          return
+        }
         // Generic message: never reveal whether the account exists or is inactive.
         setError(
           response.status === 403
@@ -146,6 +167,9 @@ export function LoginForm({ title, redirectTo }: LoginFormProps) {
           <Link href="/register">Create an account</Link>
         </p>
       </form>
+
+      {/* Outside the sign-in form: forms can't be nested. */}
+      <ResendVerificationForm prefillEmail={resendEmail} />
     </section>
   )
 }
