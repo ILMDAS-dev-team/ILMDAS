@@ -253,15 +253,24 @@ class LoginView(APIView):
         super().initial(request, *args, **kwargs)
         # DRF only checks CSRF for already-authenticated sessions, so an anonymous
         # login POST would skip it. Enforce it here (403 through the shared error contract).
+        print(f"[LOGIN] Initial - Method: {request.method}, Path: {request.path}")
+        print(f"[LOGIN] CSRF Header: {request.META.get('HTTP_X_CSRFTOKEN', 'NOT SET')}")
+        print(f"[LOGIN] Cookies: {request.COOKIES}")
+        print(
+            f"[LOGIN] Session: {request.session.session_key if hasattr(request, 'session') else 'NO SESSION'}"
+        )
         SessionAuthentication().enforce_csrf(request)
+        print("[LOGIN] CSRF enforcement passed")
 
     def post(self, request):
+        print(f"[LOGIN] POST - data: {request.data}")
         serializer = LoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         username = serializer.validated_data["username"]
         password = serializer.validated_data["password"]
 
         user = authenticate(request, username=_login_username(username), password=password)
+        print(f"[LOGIN] Authenticate result: {user}")
         if user is None:
             record_audit_event(
                 action="auth.login.failed",
@@ -274,6 +283,7 @@ class LoginView(APIView):
             raise InvalidCredentials()
 
         login(request, user)
+        print(f"[LOGIN] Login successful, session: {request.session.session_key}")
         record_audit_event(
             action="auth.login",
             actor=user,

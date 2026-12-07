@@ -226,3 +226,13 @@ CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = (*default_cors_headers, "x-correlation-id")
 # Django checks the Origin header of unsafe requests against this list.
 CSRF_TRUSTED_ORIGINS = list(CORS_ALLOWED_ORIGINS)
+
+# Session cookie settings for cross-origin development (frontend on :3010, API on :8010)
+# Use Lax for development so cookies are sent on top-level navigation from different origins
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_SECURE = False  # HTTP in development
+CSRF_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SECURE = False
+# Allow the session cookie to be read by JavaScript on the frontend origin
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = True

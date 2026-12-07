@@ -3,13 +3,13 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react"
 import { errorFields, errorMessage, type FieldErrors } from "@/lib/apiErrors"
 import {
-  createResource,
+  createLegacyResource,
   DEFAULT_METADATA,
   fetchCatalogueMetadata,
   fetchResource,
   fetchResources,
   publishResource,
-  updateResource,
+  updateLegacyResource,
   type AccessLevel,
   type CatalogueMetadata,
   type Resource,
@@ -240,7 +240,9 @@ export function ResourceRegistry() {
       const input = toInput(draft)
       const updated = editingId !== null
       const saved =
-        editingId === null ? await createResource(input) : await updateResource(editingId, input)
+        editingId === null
+          ? await createLegacyResource(input)
+          : await updateLegacyResource(editingId, input)
       setSuccess({ resource: saved, updated })
       if (leaveAfter) {
         clearDraft()
