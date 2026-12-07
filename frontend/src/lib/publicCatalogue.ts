@@ -1,11 +1,10 @@
 /**
  * The public catalogue: browse, search and open published resources by format.
  *
- * These types are the contract for the public catalogue API
- * (`/api/v1/catalogue/items/`). Until that API exists, the fetchers read the sample
- * adapter in `catalogueSample.ts`, which returns the same shapes. Components only use
- * this module, so switching to the API changes nothing in them.
- * Set NEXT_PUBLIC_CATALOGUE_SOURCE=api to read the API.
+ * These types match the public catalogue API (`/api/v1/catalogue/items/`). The fetchers
+ * read that API. With NEXT_PUBLIC_CATALOGUE_SOURCE=sample they read the sample adapter
+ * in `catalogueSample.ts` instead, which answers with the same shapes: for tests, and
+ * for demos without a backend. Components only use this module.
  */
 
 import type { AccessReason, ResourceAccess } from "@/lib/access"
@@ -229,7 +228,7 @@ export function fill(template: string, values: Record<string, string | number>):
 // ---- Fetchers ----
 
 export const CATALOGUE_SOURCE: "api" | "sample" =
-  process.env.NEXT_PUBLIC_CATALOGUE_SOURCE === "api" ? "api" : "sample"
+  process.env.NEXT_PUBLIC_CATALOGUE_SOURCE === "sample" ? "sample" : "api"
 
 function apiQuery(filters: CatalogueFilters): string {
   const query = new URLSearchParams(catalogueQueryString(filters, { page: filters.page }))

@@ -6,20 +6,31 @@ Covers FR-CAT-001, FR-CAT-002, FR-CAT-003 and UC-01.
 
 from __future__ import annotations
 
+from django.db.models import Count, F, Q
+from django.db.models.functions import Lower
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
+from rest_framework.negotiation import DefaultContentNegotiation
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import HasRole
+from apps.core.pagination import NumberedPagination
 
 from . import access, services
 from .constants import CATALOGUE_MANAGER_ROLES
 from .models import Resource
-from .serializers import ResourceSerializer
+from .public import FORMATS, format_of, public_queryset
+from .serializers import (
+    CatalogueQuerySerializer,
+    PublicItemDetailSerializer,
+    PublicItemSerializer,
+    ResourceSerializer,
+)
+from .throttling import CATALOGUE_THROTTLES
 
 
 def _options(choices) -> list[dict[str, str]]:
@@ -100,27 +111,102 @@ class ResourceAccessView(APIView):
     """
 
     permission_classes = [AllowAny]
+    throttle_classes = CATALOGUE_THROTTLES
 
     def get(self, request, pk: int):
         resource = get_object_or_404(Resource, pk=pk)
         decision = access.can_read(request.user, resource)
         if decision.reason == access.NOT_FOUND:
             raise Http404
-        plans = [] if decision.allowed else access.unlocking_plans(resource)
-        return Response(
-            {
-                "can_read": decision.allowed,
-                "reason": decision.reason,
-                "access_level": resource.access_level,
-                "category": resource.category,
-                "unlocking_plans": [
-                    {
-                        "slug": plan.slug,
-                        "name": plan.name,
-                        "price_display": plan.price_display,
-                        "is_free": plan.is_free,
-                    }
-                    for plan in plans
-                ],
-            }
-        )
+        return Response(access.access_payload(resource, decision))
+
+
+class _NoFormatOverride:
+    URL_FORMAT_OVERRIDE = None
+
+
+class FormatIsAFilterNegotiation(DefaultContentNegotiation):
+    """Read ``?format=`` as the catalogue tab, not as DRF's renderer override.
+
+    Otherwise ``?format=video`` asks for a "video" renderer and answers 404.
+    """
+
+    settings = _NoFormatOverride()
+
+
+class PublicCatalogueViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    """The public catalogue: browse, search and open records by format tab (ILMDAS-41).
+
+    Open to everyone. Lists only published records that are public, members-only or
+    restricted (``public.public_queryset``); each carries whether the caller may read
+    it. Staff-only records and drafts answer 404 here, even to staff.
+
+    ``GET items/?format=&q=&category=&language=&access=&sort=&page=``
+    ``GET items/<id>/`` adds the description and the plans that would open the record.
+    ``GET items/facets/?format=`` counts records per tab, and per subject in a tab.
+    """
+
+    permission_classes = [AllowAny]
+    throttle_classes = CATALOGUE_THROTTLES
+    pagination_class = NumberedPagination
+    content_negotiation_class = FormatIsAFilterNegotiation
+
+    def get_serializer_class(self):
+        return PublicItemDetailSerializer if self.action == "retrieve" else PublicItemSerializer
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context["reader"] = access.reader_context(self.request.user)
+        return context
+
+    def get_queryset(self):
+        if self.action != "list":
+            return public_queryset()
+        query = CatalogueQuerySerializer(data=self.request.query_params)
+        query.is_valid(raise_exception=True)
+        filters = query.validated_data
+
+        queryset = public_queryset(filters["format"])
+        if filters["q"]:
+            text = filters["q"]
+            queryset = queryset.filter(
+                Q(title__icontains=text)
+                | Q(creator__icontains=text)
+                | Q(identifier__icontains=text)
+            )
+        if filters["category"]:
+            queryset = queryset.filter(category=filters["category"])
+        if filters["language"]:
+            queryset = queryset.filter(language=filters["language"])
+        if filters["access"] == "public":
+            queryset = queryset.filter(access_level=Resource.AccessLevel.PUBLIC)
+        elif filters["access"] == "member":
+            queryset = queryset.exclude(access_level=Resource.AccessLevel.PUBLIC)
+        if filters["sort"] == "title":
+            return queryset.order_by(Lower("title"), "id")
+        return queryset.order_by(F("published_at").desc(nulls_last=True), "-id")
+
+    @action(detail=False, methods=["get"], url_path="facets")
+    def facets(self, request):
+        """Records per format tab, and per subject within the chosen tab (zeros included)."""
+        query = CatalogueQuerySerializer(data={"format": request.query_params.get("format", "all")})
+        query.is_valid(raise_exception=True)
+        format_code = query.validated_data["format"]
+
+        formats = dict.fromkeys(FORMATS, 0)
+        for row in public_queryset().values("resource_type").annotate(total=Count("id")):
+            formats["all"] += row["total"]
+            tab = format_of(row["resource_type"])
+            if tab:
+                formats[tab] += row["total"]
+
+        categories = dict.fromkeys(Resource.Category.values, 0)
+        rows = public_queryset(format_code).values("category").annotate(total=Count("id"))
+        for row in rows:
+            if row["category"] in categories:
+                categories[row["category"]] += row["total"]
+        return Response({"formats": formats, "categories": categories})

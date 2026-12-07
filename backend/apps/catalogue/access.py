@@ -51,22 +51,41 @@ def is_catalogue_staff(user: Any) -> bool:
     )
 
 
-def can_read(user: Any, resource: Resource) -> AccessDecision:
-    """Whether ``user`` (possibly anonymous) may read ``resource``, and why."""
+@dataclass(frozen=True)
+class ReaderContext:
+    """What access decisions need to know about a reader, worked out once per request.
+
+    A list of items asks about many resources for the same reader; this keeps it to
+    one membership lookup instead of one per item.
+    """
+
+    authenticated: bool
+    staff: bool
+    plan: MembershipPlan | None
+
+
+def reader_context(user: Any) -> ReaderContext:
+    authenticated = bool(getattr(user, "is_authenticated", False))
     staff = is_catalogue_staff(user)
-    if resource.status != Resource.ResourceStatus.PUBLISHED and not staff:
+    plan = membership.active_plan(user) if authenticated and not staff else None
+    return ReaderContext(authenticated=authenticated, staff=staff, plan=plan)
+
+
+def decide(reader: ReaderContext, resource: Resource) -> AccessDecision:
+    """Whether the reader may read ``resource``, and why."""
+    if resource.status != Resource.ResourceStatus.PUBLISHED and not reader.staff:
         return AccessDecision(False, NOT_FOUND)
 
     level = resource.access_level
     if level == Resource.AccessLevel.PUBLIC:
         return AccessDecision(True, PUBLIC)
-    if staff:
+    if reader.staff:
         return AccessDecision(True, STAFF)
     if level not in (Resource.AccessLevel.MEMBER, Resource.AccessLevel.RESTRICTED):
         return AccessDecision(False, STAFF_ONLY)
-    if not getattr(user, "is_authenticated", False):
+    if not reader.authenticated:
         return AccessDecision(False, SIGN_IN)
-    plan = membership.active_plan(user)
+    plan = reader.plan
     if plan is None:
         return AccessDecision(False, NO_MEMBERSHIP)
     if level == Resource.AccessLevel.RESTRICTED:
@@ -76,6 +95,31 @@ def can_read(user: Any, resource: Resource) -> AccessDecision:
     if resource.category in (plan.covered_subjects or []):
         return AccessDecision(True, PLAN)
     return AccessDecision(False, NOT_IN_PLAN)
+
+
+def can_read(user: Any, resource: Resource) -> AccessDecision:
+    """Whether ``user`` (possibly anonymous) may read ``resource``, and why."""
+    return decide(reader_context(user), resource)
+
+
+def access_payload(resource: Resource, decision: AccessDecision) -> dict[str, Any]:
+    """The access answer the API sends: the decision, plus the plans that would open it."""
+    plans = [] if decision.allowed else unlocking_plans(resource)
+    return {
+        "can_read": decision.allowed,
+        "reason": decision.reason,
+        "access_level": resource.access_level,
+        "category": resource.category,
+        "unlocking_plans": [
+            {
+                "slug": plan.slug,
+                "name": plan.name,
+                "price_display": plan.price_display,
+                "is_free": plan.is_free,
+            }
+            for plan in plans
+        ],
+    }
 
 
 def unlocking_plans(resource: Resource) -> list[MembershipPlan]:

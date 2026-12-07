@@ -81,13 +81,14 @@ test("catalogue tabs, results and an item page work together", async ({ page }) 
     .getByRole("link", { name: /Books/ })
     .click()
   await expect(page).toHaveURL(/\/catalogue\?format=books$/)
-  await expect(page.getByText("14 items · Page 1 of 2")).toBeVisible()
+  // Works with the API (seed_demo_catalogue) or NEXT_PUBLIC_CATALOGUE_SOURCE=sample.
+  await expect(page.locator(".catalogue-results-count")).toHaveText(/\d+ items?/)
 
-  await page.getByRole("link", { name: "The Gadaa System Explained" }).click()
-  await expect(page).toHaveURL(/\/catalogue\/2$/)
-  await expect(
-    page.getByRole("heading", { name: "The Gadaa System Explained", level: 1 })
-  ).toBeVisible()
+  const first = page.locator(".catalogue-card h3 a").first()
+  const title = (await first.textContent()) ?? ""
+  await first.click()
+  await expect(page).toHaveURL(/\/catalogue\/\d+$/)
+  await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible()
   await expect(
     page.getByRole("navigation", { name: "Public" }).getByRole("link", { name: "Catalogue" })
   ).toHaveAttribute("aria-current", "page")

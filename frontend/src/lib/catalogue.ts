@@ -18,7 +18,8 @@ export type ResourceType =
   | "report"
   | "manuscript"
   | "map"
-  | "audiovisual"
+  | "video"
+  | "audio"
   | "digital_object"
   | "other"
 
@@ -32,7 +33,8 @@ export const RESOURCE_TYPE_LABELS: Record<ResourceType, string> = {
   report: "Report",
   manuscript: "Manuscript",
   map: "Map",
-  audiovisual: "Audiovisual",
+  video: "Video",
+  audio: "Audio",
   digital_object: "Digital object",
   other: "Other",
 }

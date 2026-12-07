@@ -163,6 +163,9 @@ REST_FRAMEWORK = {
         # legitimate link holder to correct a weak choice without being blocked.
         "password_reset_confirm": "10/minute",  # pragma: allowlist secret
         "password_change": "5/minute",  # pragma: allowlist secret
+        # Public catalogue browsing (apps.catalogue.throttling): several requests a page.
+        "catalogue_browse": "120/minute",
+        "catalogue_browse_user": "240/minute",
     },
 }
 

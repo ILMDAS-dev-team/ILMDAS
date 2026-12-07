@@ -58,7 +58,8 @@ class Resource(models.Model):
         REPORT = "report", "Report"
         MANUSCRIPT = "manuscript", "Manuscript"
         MAP = "map", "Map"
-        AUDIOVISUAL = "audiovisual", "Audiovisual"
+        VIDEO = "video", "Video"
+        AUDIO = "audio", "Audio"
         DIGITAL_OBJECT = "digital_object", "Digital object"
         OTHER = "other", "Other"
 
