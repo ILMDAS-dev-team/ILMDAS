@@ -2936,10 +2936,8 @@ textarea:focus-visible {
 
 .about-section-dark {
   padding-bottom: 72px;
-  background:
-    radial-gradient(circle at 90% 15%, rgba(244, 187, 69, 0.14), transparent 36%),
-    linear-gradient(135deg, var(--home-green-deep) 0%, var(--home-green-dark) 100%);
-  color: #ffffff;
+  background: linear-gradient(180deg, #ffffff 0%, var(--home-green-soft) 100%);
+  color: var(--home-ink);
 }
 
 .about-section h2 {
@@ -2957,8 +2955,8 @@ textarea:focus-visible {
 }
 
 .about-section-dark h2 {
-  border-left-color: var(--home-gold);
-  color: #ffffff;
+  border-left-color: var(--home-gold-dark);
+  color: var(--home-green-dark);
 }
 
 .about-section p {
@@ -3158,14 +3156,16 @@ textarea:focus-visible {
   margin-bottom: 32px;
   padding: 18px 24px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: #e3f3ec;
+  background: #ffffff;
+  border: 1px solid var(--home-border);
+  border-left: 4px solid var(--home-teal);
+  box-shadow: 0 6px 18px rgba(10, 69, 58, 0.05);
+  color: var(--home-ink);
   font-size: 16.5px;
 }
 
 .about-section-dark strong {
-  color: var(--home-gold-light);
+  color: var(--home-green-dark);
 }
 
 .about-background {
@@ -3177,13 +3177,15 @@ textarea:focus-visible {
 .about-detail {
   padding: 24px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #ffffff;
+  border: 1px solid var(--home-border);
+  border-top: 4px solid var(--home-green);
+  box-shadow: 0 8px 22px rgba(10, 69, 58, 0.06);
 }
 
 .about-detail h3 {
   margin: 0 0 10px;
-  color: var(--home-gold-light);
+  color: var(--home-green-dark);
   font-size: 18px;
   font-weight: 700;
   line-height: 1.35;
@@ -3191,7 +3193,7 @@ textarea:focus-visible {
 
 .about-section .about-detail p {
   margin: 0;
-  color: #dceee6;
+  color: var(--home-muted);
   font-size: 15.5px;
   line-height: 1.65;
 }
