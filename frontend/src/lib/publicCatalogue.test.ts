@@ -10,6 +10,8 @@ import {
   fetchItems,
   formatOf,
   hasActiveFilters,
+  itemCoverUrl,
+  itemReadUrl,
   normaliseCategory,
   parseCatalogueFilters,
 } from "@/lib/publicCatalogue"
@@ -129,4 +131,27 @@ describe("sample data (same answers as the API)", () => {
     // One subject stays empty, to show "Coming soon".
     expect(facets.categories.other).toBe(0)
   })
+})
+
+test("cover and read links point at the API, which checks access on every open", () => {
+  const previous = process.env.NEXT_PUBLIC_CATALOGUE_SOURCE
+  process.env.NEXT_PUBLIC_CATALOGUE_SOURCE = "api"
+  try {
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const api = require("@/lib/publicCatalogue") as typeof import("@/lib/publicCatalogue")
+      expect(api.itemReadUrl(4)).toBe("http://localhost:8010/api/v1/catalogue/items/4/read/")
+      expect(api.itemCoverUrl({ id: 4, has_cover: true })).toBe(
+        "http://localhost:8010/api/v1/catalogue/items/4/cover/"
+      )
+      expect(api.itemCoverUrl({ id: 4, has_cover: false })).toBeNull()
+    })
+  } finally {
+    process.env.NEXT_PUBLIC_CATALOGUE_SOURCE = previous
+  }
+})
+
+test("sample data shows no cover images and opens the bundled PDF", () => {
+  expect(itemCoverUrl({ id: 1, has_cover: true })).toBeNull()
+  expect(itemReadUrl(1)).toBe("/catalogue-sample.pdf")
 })

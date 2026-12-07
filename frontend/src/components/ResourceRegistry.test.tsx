@@ -12,6 +12,8 @@ jest.mock("@/lib/catalogue", () => ({
   updateResource: jest.fn(),
   publishResource: jest.fn(),
   retryResourceIndex: jest.fn(),
+  uploadResourceAsset: jest.fn(),
+  removeResourceAsset: jest.fn(),
 }))
 
 import {
@@ -20,8 +22,10 @@ import {
   fetchResource,
   fetchResources,
   publishResource,
+  removeResourceAsset,
   retryResourceIndex,
   updateResource,
+  uploadResourceAsset,
 } from "@/lib/catalogue"
 
 const resource: Resource = {
@@ -40,6 +44,12 @@ const resource: Resource = {
   category_label: "Social sciences",
   access_level: "public",
   access_level_label: "Public",
+  description: "",
+  has_cover: false,
+  has_file: false,
+  file_name: "",
+  file_size: 0,
+  file_uploaded_at: null,
   status: "draft",
   status_label: "Draft",
   published_at: null,
@@ -306,4 +316,56 @@ test("the list shows the identifier, metadata and status", async () => {
   expect(within(table).getByText("Public")).toBeInTheDocument()
   expect(within(table).getByText("Draft")).toBeInTheDocument()
   expect(within(table).getByText("Chaltu Bekele")).toBeInTheDocument()
+})
+
+test("the description is saved with the record and limited to 2000 characters", async () => {
+  ;(fetchResources as jest.Mock).mockResolvedValue([resource])
+  ;(fetchResource as jest.Mock).mockResolvedValue(resource)
+  ;(updateResource as jest.Mock).mockResolvedValue({ ...resource, description: "A study." })
+  render(<ResourceRegistry />)
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+  const description = await screen.findByLabelText(/^Description/)
+
+  fireEvent.change(description, { target: { value: "x".repeat(2001) } })
+  fireEvent.click(screen.getByRole("button", { name: "Save resource" }))
+  expect(await screen.findByText(/Keep the description to 2000 characters/)).toBeInTheDocument()
+  expect(updateResource).not.toHaveBeenCalled()
+
+  fireEvent.change(description, { target: { value: "  A study.  " } })
+  fireEvent.click(screen.getByRole("button", { name: "Save resource" }))
+  await waitFor(() =>
+    expect(updateResource).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ description: "A study." })
+    )
+  )
+})
+
+test("a saved e-book takes a cover and a PDF, each stored at once", async () => {
+  ;(fetchResources as jest.Mock).mockResolvedValue([resource])
+  ;(fetchResource as jest.Mock).mockResolvedValue(resource)
+  ;(uploadResourceAsset as jest.Mock).mockResolvedValue({
+    ...resource,
+    has_file: true,
+    file_name: "water.pdf",
+    file_size: 2 * 1024 * 1024,
+  })
+  ;(removeResourceAsset as jest.Mock).mockResolvedValue(resource)
+  render(<ResourceRegistry />)
+
+  const card = within(screen.getByRole("region", { name: "Cover and e-book file" }))
+  expect(card.getByText(/Save the record first/)).toBeInTheDocument()
+
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+  expect(await card.findByRole("button", { name: "Upload PDF" })).toBeInTheDocument()
+  const pdf = new File(["%PDF-1.4"], "water.pdf", { type: "application/pdf" })
+  fireEvent.change(card.getByLabelText("E-book PDF file"), { target: { files: [pdf] } })
+
+  await waitFor(() => expect(uploadResourceAsset).toHaveBeenCalledWith(7, "file", pdf))
+  expect(await card.findByText("water.pdf · 2.0 MB")).toBeInTheDocument()
+  expect(card.getByRole("status")).toHaveTextContent("E-book file saved.")
+
+  fireEvent.click(card.getByRole("button", { name: "Remove file" }))
+  await waitFor(() => expect(removeResourceAsset).toHaveBeenCalledWith(7, "file"))
+  expect(await card.findByRole("button", { name: "Upload PDF" })).toBeInTheDocument()
 })

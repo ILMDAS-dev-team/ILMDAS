@@ -169,6 +169,10 @@ REST_FRAMEWORK = {
     },
 }
 
+# Largest e-book file staff may upload to the catalogue (ILMDAS-55), in bytes. The reader
+# loads the whole file, so keep it modest.
+CATALOGUE_MAX_FILE_BYTES = int(os.environ.get("CATALOGUE_MAX_FILE_BYTES") or 50 * 1024 * 1024)
+
 # Registration and invite emails (ILMDAS-549). The provider is an open decision
 # (ILMDAS-119): Django's email backend is the adapter, so a provider only needs settings.
 # Development prints emails to the console; production selects SMTP in its own module.

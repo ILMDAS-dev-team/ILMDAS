@@ -5,9 +5,6 @@ import type { ReactNode } from "react"
 import { useLanguage } from "@/context/LanguageContext"
 import type { CatalogueItemDetail } from "@/lib/publicCatalogue"
 
-/** The online reader arrives with e-book files (Phase 5). Until then "Read online" is shown but off. */
-export const READER_READY = false
-
 function Notice({ title, text }: { title: string; text: string }) {
   return (
     <div className="access-notice">
@@ -32,25 +29,9 @@ export function AccessPanel({ item }: { item: CatalogueItemDetail }) {
       body = (
         <>
           <p>{t(`catalogue.access.reason.${access.reason}`)}</p>
-          {READER_READY ? (
-            <Link className="button button--dark button--full" href={`/catalogue/${item.id}/read`}>
-              {t("catalogue.access.readOnline")}
-            </Link>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="button button--dark button--full"
-                disabled
-                aria-describedby="access-reader-soon"
-              >
-                {t("catalogue.access.readOnline")}
-              </button>
-              <p id="access-reader-soon" className="access-hint">
-                {t("catalogue.access.readerSoon")}
-              </p>
-            </>
-          )}
+          <Link className="button button--dark button--full" href={`/catalogue/${item.id}/read`}>
+            {t("catalogue.access.readOnline")}
+          </Link>
         </>
       )
     } else if (item.resource_type === "ebook") {

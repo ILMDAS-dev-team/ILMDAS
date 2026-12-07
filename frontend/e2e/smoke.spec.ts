@@ -84,7 +84,7 @@ test("catalogue tabs, results and an item page work together", async ({ page }) 
   // Works with the API (seed_demo_catalogue) or NEXT_PUBLIC_CATALOGUE_SOURCE=sample.
   await expect(page.locator(".catalogue-results-count")).toHaveText(/\d+ items?/)
 
-  const first = page.locator(".catalogue-card h3 a").first()
+  const first = page.locator(".catalogue-item-card h3 a").first()
   const title = (await first.textContent()) ?? ""
   await first.click()
   await expect(page).toHaveURL(/\/catalogue\/\d+$/)

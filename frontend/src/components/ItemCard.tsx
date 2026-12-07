@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { Icon } from "@/components/Icon"
 import { useLanguage } from "@/context/LanguageContext"
-import type { CatalogueFormat, CatalogueItem } from "@/lib/publicCatalogue"
+import { itemCoverUrl, type CatalogueFormat, type CatalogueItem } from "@/lib/publicCatalogue"
 
 export const FORMAT_ICONS: Record<CatalogueFormat, string> = {
   all: "layers",
@@ -53,15 +53,27 @@ export function ItemTag({
   )
 }
 
-/** Cover placeholder until covers are uploaded (Phase 5). */
+/** The cover image, or a placeholder with the format icon when there is none. */
 export function ItemCover({
   item,
   large = false,
 }: {
-  item: Pick<CatalogueItem, "format">
+  item: Pick<CatalogueItem, "id" | "format" | "has_cover">
   large?: boolean
 }) {
   const { t } = useLanguage()
+  const src = itemCoverUrl(item)
+  if (src) {
+    return (
+      <div
+        className={`catalogue-cover catalogue-cover--image${large ? " catalogue-cover--large" : ""}`}
+      >
+        {/* Decorative: the title sits next to it. The API serves and caches it. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt="" loading="lazy" />
+      </div>
+    )
+  }
   return (
     <div
       className={`catalogue-cover catalogue-cover--${item.format ?? "all"}${large ? " catalogue-cover--large" : ""}`}
@@ -81,17 +93,17 @@ export function ItemCard({ item }: { item: CatalogueItem }) {
   const { t } = useLanguage()
   const href = `/catalogue/${item.id}`
   return (
-    <article className="catalogue-card">
+    <article className="catalogue-item-card">
       <ItemCover item={item} />
-      <div className="catalogue-card-body">
+      <div className="catalogue-item-body">
         <ItemTag item={item} />
         <h3>
           <Link href={href}>{item.title}</Link>
         </h3>
-        <p className="catalogue-card-meta">{itemMeta(item, t)}</p>
+        <p className="catalogue-item-meta">{itemMeta(item, t)}</p>
         {/* The title is the link for assistive tech; this repeats it for pointer users. */}
         <Link
-          className="text-link catalogue-card-action"
+          className="text-link catalogue-item-action"
           href={href}
           tabIndex={-1}
           aria-hidden="true"

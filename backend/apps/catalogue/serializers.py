@@ -24,6 +24,8 @@ class ResourceSerializer(serializers.ModelSerializer):
     index_status_label = serializers.CharField(source="get_index_status_display", read_only=True)
     created_by_name = serializers.SerializerMethodField()
     updated_by_name = serializers.SerializerMethodField()
+    has_cover = serializers.BooleanField(read_only=True)
+    has_file = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Resource
@@ -43,6 +45,12 @@ class ResourceSerializer(serializers.ModelSerializer):
             "category_label",
             "access_level",
             "access_level_label",
+            "description",
+            "has_cover",
+            "has_file",
+            "file_name",
+            "file_size",
+            "file_uploaded_at",
             "status",
             "status_label",
             "published_at",
@@ -59,6 +67,9 @@ class ResourceSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = [
+            "file_name",
+            "file_size",
+            "file_uploaded_at",
             "id",
             "identifier",
             "resource_type_label",
@@ -151,12 +162,12 @@ class PublicItemSerializer(serializers.ModelSerializer):
     def get_publication_year(self, obj: Resource) -> str:
         return obj.publication_date[:4]
 
-    # Files and covers arrive with e-book reading (Phase 5).
     def get_has_file(self, obj: Resource) -> bool:
-        return False
+        # A file is only offered for types that are read online (e-books, for now).
+        return obj.has_file and obj.resource_type == Resource.ResourceType.EBOOK
 
     def get_has_cover(self, obj: Resource) -> bool:
-        return False
+        return obj.has_cover
 
     def _decision(self, obj: Resource) -> AccessDecision:
         return decide(self.context["reader"], obj)
@@ -169,15 +180,9 @@ class PublicItemSerializer(serializers.ModelSerializer):
 class PublicItemDetailSerializer(PublicItemSerializer):
     """One record, with its description and the full access answer (plans that open it)."""
 
-    description = serializers.SerializerMethodField()
-
     class Meta(PublicItemSerializer.Meta):
         fields = [*PublicItemSerializer.Meta.fields, "description"]
         read_only_fields = fields
-
-    # The description field arrives with covers and files (Phase 5).
-    def get_description(self, obj: Resource) -> str:
-        return ""
 
     def get_access(self, obj: Resource) -> dict[str, Any]:
         return access_payload(obj, self._decision(obj))

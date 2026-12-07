@@ -3584,7 +3584,7 @@ a.catalogue-subject:hover {
   list-style: none;
 }
 
-.catalogue-card {
+.catalogue-item-card {
   display: flex;
   gap: 16px;
   height: 100%;
@@ -3595,7 +3595,7 @@ a.catalogue-subject:hover {
   box-sizing: border-box;
 }
 
-.catalogue-card-body {
+.catalogue-item-body {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -3603,33 +3603,33 @@ a.catalogue-subject:hover {
   min-width: 0;
 }
 
-.catalogue-card h3 {
+.catalogue-item-card h3 {
   margin: 0;
   font-size: 17px;
   line-height: 1.3;
 }
 
-.catalogue-card h3 a {
+.catalogue-item-card h3 a {
   color: var(--home-ink);
   text-decoration: none;
 }
 
-.catalogue-card h3 a:hover {
+.catalogue-item-card h3 a:hover {
   color: var(--home-green);
   text-decoration: underline;
 }
 
-.catalogue-card-meta {
+.catalogue-item-meta {
   margin: 0;
   color: var(--home-muted);
   font-size: 13px;
 }
 
-.catalogue-card-action {
+.catalogue-item-action {
   margin-top: auto;
 }
 
-.catalogue-card--loading {
+.catalogue-item-card--loading {
   min-height: 150px;
   background: linear-gradient(90deg, var(--home-bg), var(--home-green-soft), var(--home-bg));
   background-size: 200% 100%;
@@ -3928,7 +3928,118 @@ a.catalogue-subject:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .catalogue-card--loading {
+  .catalogue-item-card--loading {
     animation: none;
   }
+}
+
+/* Public catalogue: cover images and the e-book reader (ILMDAS-55) */
+
+.catalogue-cover--image {
+  overflow: hidden;
+  background: var(--home-bg);
+}
+
+.catalogue-cover--image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ebook-reader {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 24px 0 40px;
+}
+
+.ebook-reader-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  padding: 12px 16px;
+  border: 1px solid var(--home-border);
+  border-radius: 12px;
+  background: var(--home-surface);
+}
+
+.ebook-reader-bar h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--home-ink);
+  font-size: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ebook-reader-frame {
+  width: 100%;
+  height: calc(100vh - 220px);
+  min-height: 480px;
+  border: 1px solid var(--home-border);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.ebook-reader-locked {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 520px;
+}
+
+.ebook-reader-locked h1 {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .ebook-reader-bar h1 {
+    flex-basis: 100%;
+    order: -1;
+    white-space: normal;
+  }
+
+  .ebook-reader-frame {
+    min-height: 360px;
+  }
+}
+/* Staff resource form: cover and e-book file (ILMDAS-55) */
+
+.resource-files-title {
+  margin: 1rem 0 0.5rem;
+  color: var(--staff-ink);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.resource-files-cover {
+  display: block;
+  width: 120px;
+  aspect-ratio: 3 / 4;
+  margin-bottom: 0.5rem;
+  border: 1px solid var(--staff-line);
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.resource-files-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.resource-files-name {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.resource-files-message {
+  margin: 0.75rem 0 0;
+  color: var(--staff-ink);
 }

@@ -109,7 +109,7 @@ export function CatalogueResults({
       {state.status === "loading" ? (
         <ul className="catalogue-grid" aria-hidden="true">
           {Array.from({ length: 6 }, (_, index) => (
-            <li key={index} className="catalogue-card catalogue-card--loading" />
+            <li key={index} className="catalogue-item-card catalogue-item-card--loading" />
           ))}
         </ul>
       ) : null}

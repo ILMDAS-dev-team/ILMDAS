@@ -130,6 +130,14 @@ docker compose -f docker-compose.dev.yml exec backend python manage.py seed_demo
   - `demo_member`: an active History plan. History books open; Science stays locked.
   - `demo_reader`: signed in, no plan. Locked books list the plans that open them.
 - Two demo records must never appear publicly: a staff-only record and a draft.
+- Most demo e-books get a small generated PDF and many get a cover, stored in MinIO
+  like a staff upload (http://localhost:9011, under `catalogue/`). E-books `DEMO-0008`
+  and `DEMO-0014` stay without a file, to show "Digital copy coming soon". Without
+  MinIO, run with `--no-files`.
+- Staff add a description, a cover (JPEG, PNG or WebP, up to 2 MB) and the e-book PDF
+  on the staff resource form. The PDF limit is `CATALOGUE_MAX_FILE_BYTES` (default
+  50 MB). Readers open it at `/catalogue/<id>/read`; the API checks access on every
+  open and records `catalogue.item.opened` in the audit log.
 
 To show the catalogue without a backend, start the frontend with
 `NEXT_PUBLIC_CATALOGUE_SOURCE=sample`. It then reads built-in sample data and shows a

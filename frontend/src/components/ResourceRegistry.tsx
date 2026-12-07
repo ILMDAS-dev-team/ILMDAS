@@ -1,6 +1,7 @@
 "use client"
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react"
+import { ResourceFiles } from "@/components/ResourceFiles"
 import { errorFields, errorMessage, type FieldErrors } from "@/lib/apiErrors"
 import {
   createResource,
@@ -29,7 +30,10 @@ type Draft = {
   ownership: string
   category: string
   access_level: AccessLevel
+  description: string
 }
+
+const DESCRIPTION_MAX = 2000
 
 const EMPTY_DRAFT: Draft = {
   title: "",
@@ -40,6 +44,7 @@ const EMPTY_DRAFT: Draft = {
   ownership: "library",
   category: "other",
   access_level: "public",
+  description: "",
 }
 
 const PARTIAL_DATE = /^\d{4}(-\d{2}(-\d{2})?)?$/
@@ -58,6 +63,7 @@ function toDraft(resource: Resource): Draft {
     ownership: resource.ownership,
     category: resource.category,
     access_level: resource.access_level,
+    description: resource.description ?? "",
   }
 }
 
@@ -71,6 +77,7 @@ function toInput(draft: Draft): ResourceInput {
     ownership: draft.ownership,
     category: draft.category,
     access_level: draft.access_level,
+    description: draft.description.trim(),
   }
 }
 
@@ -84,6 +91,9 @@ function draftErrors(draft: Draft): FieldErrors {
   }
   if (draft.publication_date && !PARTIAL_DATE.test(draft.publication_date.trim())) {
     errors.publication_date = "Use YYYY, YYYY-MM or YYYY-MM-DD."
+  }
+  if (draft.description.trim().length > DESCRIPTION_MAX) {
+    errors.description = `Keep the description to ${DESCRIPTION_MAX} characters.`
   }
   return errors
 }
@@ -120,6 +130,8 @@ export function ResourceRegistry() {
   const [editingIndexError, setEditingIndexError] = useState("")
   const [editingIndexedAt, setEditingIndexedAt] = useState<string | null>(null)
   const [retryingIndex, setRetryingIndex] = useState(false)
+  // The saved record being edited: its cover and file change on their own, without Save.
+  const [editingResource, setEditingResource] = useState<Resource | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -178,6 +190,7 @@ export function ResourceRegistry() {
     setEditingIndexStatus("not_indexed")
     setEditingIndexError("")
     setEditingIndexedAt(null)
+    setEditingResource(null)
     setDraft(EMPTY_DRAFT)
     setBaseline(snapshot(EMPTY_DRAFT))
     setFieldErrors({})
@@ -208,6 +221,7 @@ export function ResourceRegistry() {
     setEditingIndexStatus(resource.index_status)
     setEditingIndexError(resource.index_error)
     setEditingIndexedAt(resource.indexed_at)
+    setEditingResource(resource)
     setDraft(next)
     setBaseline(snapshot(next))
     setFieldErrors({})
@@ -566,6 +580,32 @@ export function ResourceRegistry() {
                   ) : null}
                 </label>
               </div>
+
+              <label className="catalogue-field" htmlFor="resource-description">
+                <span className="catalogue-label">Description</span>
+                <textarea
+                  id="resource-description"
+                  className={inputClass("description")}
+                  rows={5}
+                  value={draft.description}
+                  onChange={(event) => set("description", event.target.value)}
+                  placeholder="A few sentences for readers: what the item is about"
+                  disabled={busy}
+                  aria-invalid={fieldErrors.description ? true : undefined}
+                  aria-describedby={`resource-description-help${
+                    fieldErrors.description ? ` ${errorId("description")}` : ""
+                  }`}
+                />
+                <span id="resource-description-help" className="catalogue-help">
+                  Shown on the public record page. {draft.description.trim().length}/
+                  {DESCRIPTION_MAX} characters.
+                </span>
+                {fieldErrors.description ? (
+                  <span id={errorId("description")} className="catalogue-error" role="alert">
+                    ⚠ {fieldErrors.description}
+                  </span>
+                ) : null}
+              </label>
             </section>
 
             <section className="catalogue-card" aria-labelledby="ownership-heading">
@@ -721,6 +761,16 @@ export function ResourceRegistry() {
               </button>
             ) : null}
           </section>
+
+          <ResourceFiles
+            resource={editingResource}
+            onChange={(updated) => {
+              setEditingResource(updated)
+              setEditingUpdatedBy(updated.updated_by_name)
+              setEditingUpdatedAt(updated.updated_at)
+              void load()
+            }}
+          />
 
           <section className="catalogue-info-card">
             <h2>Before you save</h2>

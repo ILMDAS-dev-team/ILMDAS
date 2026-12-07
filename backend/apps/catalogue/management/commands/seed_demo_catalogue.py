@@ -6,6 +6,11 @@ matched on their ``DEMO-*`` identifiers and updated in place.
     python manage.py seed_demo_catalogue                  # records only
     python manage.py seed_demo_catalogue --with-accounts  # plus plans and demo users
     python manage.py seed_demo_catalogue --reset          # delete DEMO-* records first
+    python manage.py seed_demo_catalogue --no-files       # skip covers and PDFs (no MinIO)
+
+Most demo e-books get a small generated PDF and many get a cover, stored in object
+storage like an upload. A few are left without, to show "Digital copy coming soon" and
+the cover placeholder.
 
 Demo users (password from --password, default below):
 - demo_librarian: catalogue staff; approves the demo membership.
@@ -15,18 +20,23 @@ Demo users (password from --password, default below):
 
 from __future__ import annotations
 
+import struct
+import zlib
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
 from django.conf import settings
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.constants import ROLE_LIBRARIAN
 from apps.accounts.models import Role, User, UserRole, seed_roles
+from apps.catalogue import services as catalogue
 from apps.catalogue.models import Resource
+from apps.core.exceptions import ServiceUnavailable
 from apps.membership import services as membership
 from apps.membership.models import MemberCategory, MembershipPlan
 
@@ -81,6 +91,76 @@ RECORDS: list[tuple[str, str, str, str, str, str, str, str]] = [
     ("Library Volunteer Guide", "ILMDAS Library", R.OTHER, "2024", "en", C.OTHER, A.PUBLIC, ""),
 ]  # fmt: skip
 
+# Rows (1-based, as in RECORDS) that get a PDF or a cover. E-books 8 and 14 stay without
+# a file ("Digital copy coming soon"); the rest of the covers stay as placeholders.
+WITH_FILE = {1, 2, 3, 4, 5, 6, 7, 11, 12, 13}
+WITH_COVER = {1, 2, 4, 6, 7, 8, 9, 12, 20, 23}
+
+COVER_COLOURS: dict[str, tuple[int, int, int]] = {
+    C.HISTORY: (10, 69, 58),
+    C.LITERATURE: (122, 83, 16),
+    C.SCIENCE: (20, 133, 111),
+    C.COMPUTER_SCIENCE: (23, 47, 43),
+    C.SOCIAL_SCIENCES: (82, 104, 95),
+    C.REFERENCE: (207, 143, 30),
+    C.OTHER: (82, 104, 95),
+}
+
+
+def demo_pdf(title: str, identifier: str) -> bytes:
+    """A one-page PDF naming the book. Non-Latin titles show the identifier only."""
+    heading = title.encode("latin-1", "ignore").decode("latin-1").strip() or identifier
+    heading = heading.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    lines = [
+        f"BT /F1 24 Tf 72 720 Td ({heading}) Tj ET",
+        f"BT /F1 12 Tf 72 690 Td (ILMDAS demo e-book {identifier}) Tj ET",
+        "BT /F1 12 Tf 72 670 Td (This sample file stands in for the real book.) Tj ET",
+    ]
+    stream = "\n".join(lines).encode("latin-1")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    out += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    )
+    return bytes(out)
+
+
+def demo_cover(colour: tuple[int, int, int], width: int = 240, height: int = 320) -> bytes:
+    """A plain PNG cover: the subject's colour with a gold band."""
+    gold = (244, 187, 69)
+    rows = []
+    for y in range(height):
+        pixel = gold if height * 0.62 < y < height * 0.68 else colour
+        rows.append(b"\x00" + bytes(pixel) * width)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(b"".join(rows), 9))
+        + chunk(b"IEND", b"")
+    )
+
+
 # These two must never appear in the public catalogue.
 HIDDEN_RECORDS = [
     ("Staff Cataloguing Manual", R.EBOOK, A.STAFF, Resource.ResourceStatus.PUBLISHED),
@@ -110,6 +190,11 @@ class Command(BaseCommand):
         parser.add_argument(
             "--password", default=DEFAULT_PASSWORD, help="Password for the demo users."
         )
+        parser.add_argument(
+            "--no-files",
+            action="store_true",
+            help="Skip covers and PDFs (when object storage is not running).",
+        )
 
     def handle(self, *args: Any, **options: Any) -> None:
         if not settings.DEBUG:
@@ -125,6 +210,8 @@ class Command(BaseCommand):
                 librarian = self._accounts(options["password"])
             created = self._records(librarian)
 
+        if not options["no_files"]:
+            self._files(librarian)
         self.stdout.write(
             self.style.SUCCESS(f"Demo catalogue ready: {created} new, {self._total()} in all.")
         )
@@ -148,7 +235,7 @@ class Command(BaseCommand):
             for title, rtype, level, status in HIDDEN_RECORDS
         ]  # fmt: skip
         for index, row in enumerate(rows, start=1):
-            title, creator, rtype, year, lang, category, level, _description, status = row
+            title, creator, rtype, year, lang, category, level, description, status = row
             published = status == Resource.ResourceStatus.PUBLISHED
             _, was_created = Resource.objects.update_or_create(
                 identifier=f"{DEMO_PREFIX}{index:04d}",
@@ -160,6 +247,7 @@ class Command(BaseCommand):
                     "language": lang,
                     "category": category,
                     "access_level": level,
+                    "description": description,
                     "status": status,
                     # Newest first, one day apart, in list order.
                     "published_at": now - timedelta(days=index) if published else None,
@@ -169,6 +257,30 @@ class Command(BaseCommand):
             )
             created += was_created
         return created
+
+    def _files(self, librarian: User | None) -> None:
+        """Covers and PDFs for the chosen rows, stored like staff uploads. Kept on re-runs."""
+        added = 0
+        for index in sorted(WITH_FILE | WITH_COVER):
+            resource = Resource.objects.get(identifier=f"{DEMO_PREFIX}{index:04d}")
+            try:
+                if index in WITH_FILE and not resource.has_file:
+                    pdf = demo_pdf(resource.title, resource.identifier)
+                    upload = SimpleUploadedFile(f"{resource.identifier}.pdf", pdf)
+                    resource = catalogue.upload_file(resource, upload, actor=librarian)
+                    added += 1
+                if index in WITH_COVER and not resource.has_cover:
+                    png = demo_cover(COVER_COLOURS.get(resource.category, (82, 104, 95)))
+                    upload = SimpleUploadedFile("cover.png", png)
+                    catalogue.upload_cover(resource, upload, actor=librarian)
+                    added += 1
+            except ServiceUnavailable:
+                self.stderr.write(
+                    "Object storage is not reachable: covers and PDFs were skipped. "
+                    "Start MinIO, or run with --no-files."
+                )
+                return
+        self.stdout.write(f"Added {added} covers and PDFs.")
 
     def _user(self, username: str, first: str, last: str, password: str, *roles: str) -> User:
         user, _ = User.objects.get_or_create(

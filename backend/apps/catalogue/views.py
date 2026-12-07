@@ -6,18 +6,23 @@ Covers FR-CAT-001, FR-CAT-002, FR-CAT-003 and UC-01.
 
 from __future__ import annotations
 
+from django.conf import settings
 from django.db.models import Count, F, Q
 from django.db.models.functions import Lower
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils.http import content_disposition_header
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotAuthenticated, PermissionDenied, ValidationError
 from rest_framework.negotiation import DefaultContentNegotiation
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import HasRole
+from apps.accounts.throttling import UploadRateThrottle
 from apps.core.pagination import NumberedPagination
 
 from . import access, services
@@ -35,6 +40,22 @@ from .throttling import CATALOGUE_THROTTLES
 
 def _options(choices) -> list[dict[str, str]]:
     return [{"value": value, "label": label} for value, label in choices]
+
+
+def _uploaded(request):
+    uploaded = request.FILES.get("file")
+    if uploaded is None:
+        raise ValidationError({"file": ["Attach a file."]})
+    return uploaded
+
+
+def _cover_response(resource: Resource, *, cache: str) -> HttpResponse:
+    if not resource.has_cover:
+        raise Http404
+    response = HttpResponse(services.read_cover(resource), content_type=resource.cover_mime)
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Cache-Control"] = cache
+    return response
 
 
 class ResourceViewSet(
@@ -99,6 +120,45 @@ class ResourceViewSet(
         tells staff whether the retry worked.
         """
         resource = services.reindex_resource(self.get_object(), actor=request.user, request=request)
+        return Response(self.get_serializer(resource).data)
+
+    @action(
+        detail=True,
+        methods=["get", "post", "delete"],
+        url_path="cover",
+        parser_classes=[MultiPartParser, FormParser],
+        throttle_classes=[UploadRateThrottle],
+    )
+    def cover(self, request, pk=None):
+        """See (GET), replace (POST, multipart ``file``) or remove (DELETE) the cover image."""
+        resource = self.get_object()
+        if request.method == "GET":
+            # Drafts too, so staff can check the cover before publishing.
+            return _cover_response(resource, cache="private, no-store")
+        if request.method == "DELETE":
+            resource = services.remove_cover(resource, actor=request.user, request=request)
+        else:
+            resource = services.upload_cover(
+                resource, _uploaded(request), actor=request.user, request=request
+            )
+        return Response(self.get_serializer(resource).data)
+
+    @action(
+        detail=True,
+        methods=["post", "delete"],
+        url_path="file",
+        parser_classes=[MultiPartParser, FormParser],
+        throttle_classes=[UploadRateThrottle],
+    )
+    def file(self, request, pk=None):
+        """Replace (POST, multipart ``file``: a PDF) or remove (DELETE) the e-book file."""
+        resource = self.get_object()
+        if request.method == "DELETE":
+            resource = services.remove_file(resource, actor=request.user, request=request)
+        else:
+            resource = services.upload_file(
+                resource, _uploaded(request), actor=request.user, request=request
+            )
         return Response(self.get_serializer(resource).data)
 
 
@@ -210,3 +270,35 @@ class PublicCatalogueViewSet(
             if row["category"] in categories:
                 categories[row["category"]] += row["total"]
         return Response({"formats": formats, "categories": categories})
+
+    @action(detail=True, methods=["get"], url_path="cover")
+    def cover(self, request, pk=None):
+        """The cover image of any listed record. Covers are not restricted, so they cache."""
+        return _cover_response(self.get_object(), cache="public, max-age=86400")
+
+    @action(detail=True, methods=["get"], url_path="read")
+    def read(self, request, pk=None):
+        """The e-book file, for a reader the access rules allow (ILMDAS-55).
+
+        Checked again here on every open: the "Read online" button is only a shortcut.
+        Shown inline, never cached, and only framed by this site and the frontend.
+        """
+        resource = self.get_object()
+        if resource.resource_type not in services.READABLE_TYPES or not resource.has_file:
+            raise Http404
+        decision = access.decide(access.reader_context(request.user), resource)
+        if not decision.allowed:
+            if decision.reason == access.SIGN_IN:
+                raise NotAuthenticated()
+            raise PermissionDenied("Your membership does not include this item.")
+        body = services.read_file(resource, actor=request.user, request=request)
+        response = HttpResponse(body, content_type=resource.file_mime or "application/pdf")
+        response["Content-Disposition"] = (
+            content_disposition_header(as_attachment=False, filename=resource.file_name) or "inline"
+        )
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Cache-Control"] = "private, no-store"
+        # The reader page embeds the file; allow only our own site and the frontend.
+        response.xframe_options_exempt = True
+        response["Content-Security-Policy"] = f"frame-ancestors 'self' {settings.FRONTEND_BASE_URL}"
+        return response

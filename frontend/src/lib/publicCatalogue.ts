@@ -8,6 +8,7 @@
  */
 
 import type { AccessReason, ResourceAccess } from "@/lib/access"
+import { apiBaseUrl } from "@/lib/api"
 import { getJson } from "@/lib/apiErrors"
 import * as sample from "@/lib/catalogueSample"
 
@@ -250,6 +251,22 @@ export function fetchItem(id: number): Promise<CatalogueItemDetail> {
 }
 
 /** Item counts per tab, and per category within `format`. */
+/** The cover image, or null when there is none to show (sample data has no images). */
+export function itemCoverUrl(item: { id: number; has_cover: boolean }): string | null {
+  if (!item.has_cover || CATALOGUE_SOURCE === "sample") return null
+  return `${apiBaseUrl()}/api/v1/catalogue/items/${item.id}/cover/`
+}
+
+/**
+ * The e-book file for the reader. The API checks access again on every open. Sample
+ * data opens one bundled PDF (public/catalogue-sample.pdf) for every book.
+ */
+export function itemReadUrl(id: number): string {
+  if (CATALOGUE_SOURCE === "sample") return "/catalogue-sample.pdf"
+  return `${apiBaseUrl()}/api/v1/catalogue/items/${id}/read/`
+}
+
+/** Item counts per tab, and per subject within `format`. */
 export function fetchFacets(format: CatalogueFormat = "all"): Promise<CatalogueFacets> {
   if (CATALOGUE_SOURCE === "sample") return sample.facets(format)
   const query = format === "all" ? "" : `?format=${format}`

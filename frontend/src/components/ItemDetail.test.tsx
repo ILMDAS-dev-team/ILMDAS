@@ -46,11 +46,14 @@ test("shows the record, its details and breadcrumb", async () => {
   )
 })
 
-test("a readable e-book offers Read online (off until the reader ships)", async () => {
+test("a readable e-book offers Read online, opening the reader", async () => {
   renderItem(OPEN_EBOOK)
   const panel = await accessPanel()
   expect(panel.getByText("Free to read.")).toBeInTheDocument()
-  expect(panel.getByRole("button", { name: "Read online" })).toBeDisabled()
+  expect(panel.getByRole("link", { name: "Read online" })).toHaveAttribute(
+    "href",
+    "/catalogue/1/read"
+  )
 })
 
 test("a guest is asked to sign in and shown the plans that open the item", async () => {
@@ -89,7 +92,7 @@ test.each([
   renderItem(id)
   const panel = await accessPanel()
   expect(panel.getByText(message)).toBeInTheDocument()
-  expect(panel.queryByRole("button", { name: "Read online" })).toBeNull()
+  expect(panel.queryByRole("link", { name: "Read online" })).toBeNull()
 })
 
 test("an unknown item says so", async () => {
