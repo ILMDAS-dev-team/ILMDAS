@@ -55,10 +55,10 @@ def test_status_change_records_audit_events(api_client):
     target = make_user("audit_target")
     api_client.force_authenticate(admin)
 
-    for action, expected_status in (
-        ("suspend", UserAccountStatus.SUSPENDED),
-        ("activate", UserAccountStatus.ACTIVE),
-        ("deactivate", UserAccountStatus.DEACTIVATED),
+    for action, previous_status, expected_status in (
+        ("suspend", UserAccountStatus.ACTIVE, UserAccountStatus.SUSPENDED),
+        ("activate", UserAccountStatus.SUSPENDED, UserAccountStatus.ACTIVE),
+        ("deactivate", UserAccountStatus.ACTIVE, UserAccountStatus.DEACTIVATED),
     ):
         response = api_client.post(_status_url(target.id), {"action": action}, format="json")
         assert response.status_code == 200
@@ -69,6 +69,7 @@ def test_status_change_records_audit_events(api_client):
         assert event.actor == admin
         assert event.object_type == "user"
         assert event.details["status"] == expected_status
+        assert event.details["previous_status"] == previous_status
         assert event.details["target_user"] == target.username
 
 
@@ -156,8 +157,72 @@ def test_admin_can_disable_other_admin_when_another_active_admin_remains(api_cli
 
 
 @pytest.mark.django_db
+def test_activating_a_pending_account_is_refused(api_client):
+    admin = make_user("pending_admin", ROLE_SYSTEM_ADMINISTRATOR)
+    pending = make_user("pending_target", status=UserAccountStatus.PENDING)
+    api_client.force_authenticate(admin)
+
+    response = api_client.post(_status_url(pending.id), {"action": "activate"}, format="json")
+
+    assert response.status_code == 409
+    pending.refresh_from_db()
+    assert pending.status == UserAccountStatus.PENDING
+    assert pending.is_active is False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("start_status", "action"),
+    [
+        (UserAccountStatus.ACTIVE, "activate"),
+        (UserAccountStatus.SUSPENDED, "suspend"),
+        (UserAccountStatus.DEACTIVATED, "deactivate"),
+    ],
+)
+def test_status_change_that_changes_nothing_is_refused(api_client, start_status, action):
+    admin = make_user("noop_admin", ROLE_SYSTEM_ADMINISTRATOR)
+    target = make_user("noop_target", status=start_status)
+    api_client.force_authenticate(admin)
+
+    response = api_client.post(_status_url(target.id), {"action": action}, format="json")
+
+    assert response.status_code == 409
+    target.refresh_from_db()
+    assert target.status == start_status
+    assert not AuditRecord.objects.filter(
+        action=f"account.{action}", object_id=str(target.id)
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_admin_can_activate_a_legacy_inactive_account(api_client):
+    admin = make_user("legacy_admin", ROLE_SYSTEM_ADMINISTRATOR)
+    target = make_user("legacy_target", status=UserAccountStatus.INACTIVE)
+    api_client.force_authenticate(admin)
+
+    response = api_client.post(_status_url(target.id), {"action": "activate"}, format="json")
+
+    assert response.status_code == 200
+    target.refresh_from_db()
+    assert target.status == UserAccountStatus.ACTIVE
+    assert target.is_active is True
+
+
+@pytest.mark.django_db
+def test_unknown_user_returns_404(api_client):
+    admin = make_user("missing_admin", ROLE_SYSTEM_ADMINISTRATOR)
+    api_client.force_authenticate(admin)
+
+    response = api_client.post(_status_url(999999), {"action": "suspend"}, format="json")
+
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("action", ["suspend", "deactivate"])
-def test_disabling_user_ends_existing_sessions_and_blocks_login(action):
+def test_disabling_user_ends_existing_sessions_and_blocks_login(
+    action, django_capture_on_commit_callbacks
+):
     admin = make_user("session_admin", ROLE_SYSTEM_ADMINISTRATOR)
     target = make_user("session_target")
 
@@ -173,7 +238,8 @@ def test_disabling_user_ends_existing_sessions_and_blocks_login(action):
 
     admin_client = APIClient()
     admin_client.force_authenticate(admin)
-    change_res = admin_client.post(_status_url(target.id), {"action": action}, format="json")
+    with django_capture_on_commit_callbacks(execute=True):
+        change_res = admin_client.post(_status_url(target.id), {"action": action}, format="json")
     assert change_res.status_code == 200
 
     # Existing session is removed and next protected API request returns 401.
