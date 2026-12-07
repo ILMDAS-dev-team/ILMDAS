@@ -15,7 +15,6 @@ export type NavLink = { href: string; label: string; translationKey?: string }
 
 const NAV_KEYS: Record<string, string> = {
   "/": "nav.home",
-  "/opac": "nav.ebooks",
   "/catalogue": "nav.catalogue",
   "/archive": "nav.archive",
   "/membership": "nav.membership",
@@ -64,7 +63,10 @@ export function SiteHeader({ links }: { links: NavLink[] }) {
           >
             <ul>
               {links.map((link) => {
-                const active = pathname === link.href
+                // Section links stay highlighted on their sub-pages, e.g. /catalogue/12.
+                const active =
+                  pathname === link.href ||
+                  (link.href !== "/" && pathname.startsWith(`${link.href}/`))
                 return (
                   <li key={link.href}>
                     <Link href={link.href} aria-current={active ? "page" : undefined}>

@@ -6,7 +6,6 @@ import { WebsiteProvider } from "@/context/WebsiteContext"
 
 const links = [
   { href: "/", label: "Home", translationKey: "nav.home" },
-  { href: "/opac", label: "E-Book", translationKey: "nav.ebooks" },
   { href: "/catalogue", label: "Catalogue", translationKey: "nav.catalogue" },
   { href: "/archive", label: "Archive", translationKey: "nav.archive" },
   { href: "/membership", label: "Membership", translationKey: "nav.membership" },

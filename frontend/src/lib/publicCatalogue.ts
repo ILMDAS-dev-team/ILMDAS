@@ -1,0 +1,258 @@
+/**
+ * The public catalogue: browse, search and open published resources by format.
+ *
+ * These types are the contract for the public catalogue API
+ * (`/api/v1/catalogue/items/`). Until that API exists, the fetchers read the sample
+ * adapter in `catalogueSample.ts`, which returns the same shapes. Components only use
+ * this module, so switching to the API changes nothing in them.
+ * Set NEXT_PUBLIC_CATALOGUE_SOURCE=api to read the API.
+ */
+
+import type { AccessReason, ResourceAccess } from "@/lib/access"
+import { getJson } from "@/lib/apiErrors"
+import * as sample from "@/lib/catalogueSample"
+
+// ---- Vocabularies (the same codes as the backend) ----
+
+export const FORMATS = ["all", "books", "journals", "video", "audio", "archives"] as const
+export type CatalogueFormat = (typeof FORMATS)[number]
+
+export type ItemType =
+  | "ebook"
+  | "book"
+  | "audiobook"
+  | "journal"
+  | "article"
+  | "thesis"
+  | "report"
+  | "manuscript"
+  | "map"
+  | "video"
+  | "audio"
+  | "digital_object"
+  | "other"
+
+/** Which resource types each tab shows. `other` appears only under All items. */
+export const FORMAT_TYPES: Record<Exclude<CatalogueFormat, "all">, ItemType[]> = {
+  books: ["ebook", "book"],
+  journals: ["journal", "article", "thesis", "report"],
+  video: ["video"],
+  audio: ["audio", "audiobook"],
+  archives: ["manuscript", "map", "digital_object"],
+}
+
+export const CATEGORIES = [
+  "computer_science",
+  "history",
+  "literature",
+  "science",
+  "social_sciences",
+  "reference",
+  "other",
+] as const
+export type Category = (typeof CATEGORIES)[number]
+
+export const ITEM_LANGUAGES = ["om", "en", "am"] as const
+export type ItemLanguage = (typeof ITEM_LANGUAGES)[number]
+
+/** `member` also matches restricted items: both need a plan. */
+export const ACCESS_FILTERS = ["public", "member"] as const
+export type AccessFilter = (typeof ACCESS_FILTERS)[number]
+
+export const SORTS = ["recent", "title"] as const
+export type CatalogueSort = (typeof SORTS)[number]
+
+export const PAGE_SIZE = 12
+
+export function formatOf(type: ItemType): Exclude<CatalogueFormat, "all"> | null {
+  for (const [format, types] of Object.entries(FORMAT_TYPES)) {
+    if (types.includes(type)) return format as Exclude<CatalogueFormat, "all">
+  }
+  return null
+}
+
+// ---- API shapes ----
+
+export type ItemAccessSummary = { can_read: boolean; reason: AccessReason }
+
+export type CatalogueItem = {
+  id: number
+  identifier: string
+  title: string
+  creator: string
+  resource_type: ItemType
+  format: Exclude<CatalogueFormat, "all"> | null
+  publication_date: string
+  publication_year: string
+  language: ItemLanguage
+  category: Category
+  access_level: "public" | "member" | "restricted"
+  published_at: string | null
+  has_file: boolean
+  has_cover: boolean
+  access: ItemAccessSummary
+}
+
+export type CatalogueItemDetail = Omit<CatalogueItem, "access"> & {
+  description: string
+  access: ResourceAccess
+}
+
+export type CataloguePage = {
+  count: number
+  page: number
+  total_pages: number
+  page_size: number
+  next: number | null
+  previous: number | null
+  results: CatalogueItem[]
+}
+
+export type CatalogueFacets = {
+  formats: Record<CatalogueFormat, number>
+  categories: Record<Category, number>
+}
+
+// ---- Filters in the URL ----
+
+export type CatalogueFilters = {
+  format: CatalogueFormat
+  q: string
+  category: Category | ""
+  language: ItemLanguage | ""
+  access: AccessFilter | ""
+  sort: CatalogueSort
+  page: number
+}
+
+export const DEFAULT_FILTERS: CatalogueFilters = {
+  format: "all",
+  q: "",
+  category: "",
+  language: "",
+  access: "",
+  sort: "recent",
+  page: 1,
+}
+
+type SearchParams = Record<string, string | string[] | undefined>
+
+function first(value: string | string[] | undefined): string {
+  return (Array.isArray(value) ? value[0] : value)?.trim() ?? ""
+}
+
+function pick<T extends string>(value: string, allowed: readonly T[], fallback: T | ""): T | "" {
+  return (allowed as readonly string[]).includes(value) ? (value as T) : fallback
+}
+
+/**
+ * Homepage category links are managed in the CMS and may use their own slugs. Accept a
+ * backend code (`social-sciences` → `social_sciences`) or a few common aliases.
+ */
+const CATEGORY_ALIASES: Record<string, Category> = {
+  computer: "computer_science",
+  computing: "computer_science",
+  social: "social_sciences",
+  research: "reference",
+  culture: "social_sciences",
+  language: "literature",
+}
+
+export function normaliseCategory(slug: string): Category | null {
+  const value = slug.trim().toLowerCase().replace(/-/g, "_")
+  if ((CATEGORIES as readonly string[]).includes(value)) return value as Category
+  return CATEGORY_ALIASES[value] ?? null
+}
+
+export type ParsedFilters = { filters: CatalogueFilters; droppedCategory: string | null }
+
+/** Read the filters from the URL, dropping anything the catalogue doesn't know. */
+export function parseCatalogueFilters(params: SearchParams): ParsedFilters {
+  const rawCategory = first(params.category)
+  const category = rawCategory ? normaliseCategory(rawCategory) : null
+  const page = Number.parseInt(first(params.page), 10)
+  return {
+    filters: {
+      format: (pick(first(params.format), FORMATS, "all") || "all") as CatalogueFormat,
+      q: first(params.q).replace(/\s+/g, " ").slice(0, 200),
+      category: category ?? "",
+      language: pick(first(params.language), ITEM_LANGUAGES, ""),
+      access: pick(first(params.access), ACCESS_FILTERS, ""),
+      sort: (pick(first(params.sort), SORTS, "recent") || "recent") as CatalogueSort,
+      page: Number.isFinite(page) && page > 1 ? page : 1,
+    },
+    droppedCategory: rawCategory && !category ? rawCategory : null,
+  }
+}
+
+/**
+ * The query string for a set of filters. Changing any filter goes back to page 1 unless
+ * a page is given. Defaults are left out, so URLs stay short.
+ */
+export function catalogueQueryString(
+  filters: CatalogueFilters,
+  overrides: Partial<CatalogueFilters> = {}
+): string {
+  const next = { ...filters, ...overrides }
+  if (!("page" in overrides)) next.page = 1
+  const query = new URLSearchParams()
+  if (next.format !== "all") query.set("format", next.format)
+  if (next.q) query.set("q", next.q)
+  if (next.category) query.set("category", next.category)
+  if (next.language) query.set("language", next.language)
+  if (next.access) query.set("access", next.access)
+  if (next.sort !== "recent") query.set("sort", next.sort)
+  if (next.page > 1) query.set("page", String(next.page))
+  return query.toString()
+}
+
+export function catalogueHref(
+  filters: CatalogueFilters,
+  overrides: Partial<CatalogueFilters> = {}
+) {
+  const query = catalogueQueryString(filters, overrides)
+  return query ? `/catalogue?${query}` : "/catalogue"
+}
+
+/** Whether a search or filter is active (so results show instead of the landing view). */
+export function hasActiveFilters(filters: CatalogueFilters): boolean {
+  return Boolean(filters.q || filters.category || filters.language || filters.access)
+}
+
+/** Fill `{name}` placeholders in a translated string. */
+export function fill(template: string, values: Record<string, string | number>): string {
+  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+    name in values ? String(values[name]) : match
+  )
+}
+
+// ---- Fetchers ----
+
+export const CATALOGUE_SOURCE: "api" | "sample" =
+  process.env.NEXT_PUBLIC_CATALOGUE_SOURCE === "api" ? "api" : "sample"
+
+function apiQuery(filters: CatalogueFilters): string {
+  const query = new URLSearchParams(catalogueQueryString(filters, { page: filters.page }))
+  if (filters.format === "all") query.delete("format")
+  return query.toString()
+}
+
+export function fetchItems(filters: CatalogueFilters): Promise<CataloguePage> {
+  if (CATALOGUE_SOURCE === "sample") return sample.queryItems(filters)
+  return getJson(
+    `/api/v1/catalogue/items/?${apiQuery(filters)}`,
+    "The catalogue could not be loaded."
+  )
+}
+
+export function fetchItem(id: number): Promise<CatalogueItemDetail> {
+  if (CATALOGUE_SOURCE === "sample") return sample.getItem(id)
+  return getJson(`/api/v1/catalogue/items/${id}/`, "This item could not be loaded.")
+}
+
+/** Item counts per tab, and per category within `format`. */
+export function fetchFacets(format: CatalogueFormat = "all"): Promise<CatalogueFacets> {
+  if (CATALOGUE_SOURCE === "sample") return sample.facets(format)
+  const query = format === "all" ? "" : `?format=${format}`
+  return getJson(`/api/v1/catalogue/items/facets/${query}`, "The catalogue could not be loaded.")
+}

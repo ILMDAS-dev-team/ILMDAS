@@ -11,7 +11,9 @@ test("public shell has no administration or staff links", () => {
   expect(layout.includes("/staff")).toBe(false)
   expect(layout.includes("IIIF status")).toBe(false)
   expect(layout.includes("Home")).toBe(true)
-  expect(layout.includes("E-Book")).toBe(true)
+  // E-books live under the Catalogue item (its Books tab); /opac redirects there.
+  expect(layout.includes("E-Book")).toBe(false)
+  expect(layout.includes("/opac")).toBe(false)
   expect(layout.includes("Catalogue")).toBe(true)
 })
 

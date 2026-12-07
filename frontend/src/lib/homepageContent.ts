@@ -275,7 +275,7 @@ export function fallbackHomepage(language: LanguageCode): HomepagePayload {
       groups: {
         quick_links: [
           { label: translate(language, "nav.home"), url: "/", icon: "" },
-          { label: translate(language, "nav.ebooks"), url: "/opac", icon: "" },
+          { label: translate(language, "nav.ebooks"), url: "/catalogue?format=books", icon: "" },
           { label: translate(language, "nav.catalogue"), url: "/catalogue", icon: "" },
           { label: translate(language, "nav.archive"), url: "/archive", icon: "" },
           { label: translate(language, "nav.membership"), url: "/membership", icon: "" },

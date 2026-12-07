@@ -25,7 +25,6 @@ const member = {
 
 const links = [
   { href: "/", label: "Home", translationKey: "nav.home" },
-  { href: "/opac", label: "E-Book", translationKey: "nav.ebooks" },
   { href: "/catalogue", label: "Catalogue", translationKey: "nav.catalogue" },
   { href: "/archive", label: "Archive", translationKey: "nav.archive" },
   { href: "/membership", label: "Membership", translationKey: "nav.membership" },
@@ -45,12 +44,13 @@ function renderHeader(pathname: string) {
 }
 
 test("shows public navigation and highlights the active page", () => {
-  renderHeader("/opac")
+  renderHeader("/membership")
 
-  for (const label of ["Home", "E-Book", "Catalogue", "Archive", "Membership", "About"]) {
+  for (const label of ["Home", "Catalogue", "Archive", "Membership", "About"]) {
     expect(screen.getByRole("link", { name: label })).toBeInTheDocument()
   }
-  expect(screen.getByRole("link", { name: "E-Book" })).toHaveAttribute("aria-current", "page")
+  expect(screen.queryByRole("link", { name: "E-Book" })).toBeNull()
+  expect(screen.getByRole("link", { name: "Membership" })).toHaveAttribute("aria-current", "page")
   expect(screen.getByRole("link", { name: "Catalogue" })).toHaveAttribute("href", "/catalogue")
   expect(screen.queryByRole("link", { name: "Administration" })).not.toBeInTheDocument()
   expect(screen.getByText("IQQO Digital Library")).toBeInTheDocument()
@@ -62,7 +62,14 @@ test("highlights the catalogue link on the catalogue page", () => {
   renderHeader("/catalogue")
 
   expect(screen.getByRole("link", { name: "Catalogue" })).toHaveAttribute("aria-current", "page")
-  expect(screen.queryByRole("link", { name: "E-Book" })).not.toHaveAttribute("aria-current")
+  expect(screen.getByRole("link", { name: "Home" })).not.toHaveAttribute("aria-current")
+})
+
+test("keeps the catalogue link highlighted on an item page", () => {
+  renderHeader("/catalogue/12")
+
+  expect(screen.getByRole("link", { name: "Catalogue" })).toHaveAttribute("aria-current", "page")
+  expect(screen.getByRole("link", { name: "Home" })).not.toHaveAttribute("aria-current")
 })
 
 test("language selection and mobile menu are keyboard accessible", () => {
@@ -72,7 +79,7 @@ test("language selection and mobile menu are keyboard accessible", () => {
   expect(language).toHaveValue("en")
   fireEvent.change(language, { target: { value: "om" } })
   expect(language).toHaveValue("om")
-  expect(screen.getByRole("link", { name: "Kitaboo Elektroonikaa" })).toBeInTheDocument()
+  expect(screen.getByRole("link", { name: "Kaatalee" })).toBeInTheDocument()
 
   const toggle = screen.getByRole("button", { name: "Menu" })
   expect(toggle).toHaveAttribute("aria-expanded", "false")
