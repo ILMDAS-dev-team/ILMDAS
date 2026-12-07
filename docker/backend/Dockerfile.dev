@@ -9,10 +9,14 @@ ENV PYTHONUNBUFFERED=1 \
     DJANGO_SETTINGS_MODULE=config.settings.development \
     ILMDAS_SKIP_ENV_FILE=1
 
+# git: the detect-secrets hook in scripts/ci-local.sh runs `git diff` on the repo
+# mounted at /repo. The mount is owned by the host user, so mark it safe for git.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq5 \
     curl \
-    && rm -rf /var/lib/apt/lists/*
+    git \
+    && rm -rf /var/lib/apt/lists/* \
+    && git config --system --add safe.directory '*'
 
 RUN groupadd --gid 1001 django && useradd --uid 1001 --gid django -m django \
     && mkdir -p /app && chown -R django:django /app
