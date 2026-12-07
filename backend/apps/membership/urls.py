@@ -6,10 +6,12 @@ from rest_framework.routers import SimpleRouter
 from .views import (
     ApproveRequestView,
     DocumentFileView,
+    MemberCategoryManageViewSet,
     MemberManageViewSet,
     MembershipDocumentUploadView,
     MembershipRequestCreateView,
     MembershipRequestQueueView,
+    MemberStatusManageViewSet,
     MyMembershipView,
     MyProfileView,
     PlanManageViewSet,
@@ -22,6 +24,10 @@ from .views import (
 router = SimpleRouter()
 router.register("manage/plans", PlanManageViewSet, basename="membership-plan-manage")
 router.register("manage/members", MemberManageViewSet, basename="membership-member-manage")
+router.register(
+    "manage/categories", MemberCategoryManageViewSet, basename="membership-category-manage"
+)
+router.register("manage/statuses", MemberStatusManageViewSet, basename="membership-status-manage")
 
 urlpatterns = [
     path("plans/", PublicPlanListView.as_view(), name="membership-plans"),

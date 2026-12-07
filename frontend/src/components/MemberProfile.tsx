@@ -4,7 +4,6 @@ import Link from "next/link"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useAuth } from "@/context/AuthContext"
 import { ApiRequestError, errorMessage } from "@/lib/apiErrors"
-import { MEMBER_STATUS_LABELS } from "@/lib/members"
 import { fetchMyProfile, type MyProfile, type ProfileLoan } from "@/lib/profile"
 
 function formatDate(value: string): string {
@@ -74,13 +73,19 @@ function ProfileDetails({ profile }: { profile: MyProfile }) {
           <dt>Category</dt>
           <dd>{member.category_name || member.category}</dd>
           <dt>Status</dt>
-          <dd>{MEMBER_STATUS_LABELS[member.status]}</dd>
+          <dd>{member.status_name || member.status}</dd>
           <dt>Phone</dt>
           <dd>{member.phone || "—"}</dd>
           <dt>Current membership</dt>
           <dd>
             {subscription && isMember ? (
               `${subscription.plan.name}, until ${formatDate(subscription.ends_at)}`
+            ) : subscription ? (
+              <>
+                {subscription.plan.name}, until {formatDate(subscription.ends_at)}, but your status
+                is {(member.status_name || member.status).toLowerCase()}. Please contact the
+                library.
+              </>
             ) : (
               <>
                 Expired. <Link href="/membership">Renew on the membership page</Link>.

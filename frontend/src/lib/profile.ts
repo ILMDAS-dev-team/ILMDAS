@@ -26,6 +26,8 @@ export type ProfileMember = {
   category: string
   category_name: string
   status: MemberStatus
+  status_name: string
+  is_active_member: boolean
   created_at: string
 }
 

@@ -4,24 +4,63 @@ from django.contrib import admin
 
 from .models import (
     Member,
+    MemberCategory,
     MembershipDocument,
     MembershipPlan,
     MembershipRequest,
     MembershipSubscription,
+    MemberStatus,
 )
+
+
+@admin.register(MemberCategory)
+class MemberCategoryAdmin(admin.ModelAdmin):
+    """Read-only: categories are kept on the audited reference-data screen (ILMDAS-33)."""
+
+    list_display = ("code", "name", "is_active", "sort_order")
+    list_filter = ("is_active",)
+    search_fields = ("code", "name")
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False  # retired, never deleted
+
+
+@admin.register(MemberStatus)
+class MemberStatusAdmin(admin.ModelAdmin):
+    """Read-only: statuses are kept on the audited reference-data screen (ILMDAS-33)."""
+
+    list_display = ("code", "name", "counts_as_active", "is_active", "is_system", "sort_order")
+    list_filter = ("is_active", "counts_as_active", "is_system")
+    search_fields = ("code", "name")
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False  # retired, never deleted; approval and expiry rely on system rows
 
 
 @admin.register(MembershipPlan)
 class MembershipPlanAdmin(admin.ModelAdmin):
     list_display = (
         "name",
+        "category",
         "price",
         "currency",
         "duration_months",
         "requires_documents",
         "is_active",
     )
-    list_filter = ("is_active", "currency", "requires_documents")
+    list_filter = ("is_active", "category", "currency", "requires_documents")
     search_fields = ("name", "slug")
     prepopulated_fields = {"slug": ("name",)}
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from django.apps import apps as django_apps
 from django.conf import settings
 from django.contrib.auth.hashers import UNUSABLE_PASSWORD_PREFIX, identify_hasher
 from django.contrib.auth.models import AbstractUser
@@ -156,12 +157,11 @@ class User(AbstractUser):
         return self.password
 
     @property
-    def is_member(self) -> bool:
-        """A current membership: the only way to become a member (ILMDAS-32).
+    def has_current_subscription(self) -> bool:
+        """A paid membership period in force now (ILMDAS-554).
 
-        The member role is not checked: once the subscription's period is over the
-        account stops being a member at once, even before the expiry job removes
-        that role.
+        The member role is not checked: once the period is over this is false at once,
+        even before the expiry job removes that role.
         """
         if not self.pk:
             return False
@@ -171,9 +171,32 @@ class User(AbstractUser):
         ).exists()
 
     @property
+    def is_member(self) -> bool:
+        """An active member: a current subscription and an active status (ILMDAS-32, 33).
+
+        A member whose status doesn't count as active, such as suspended, is not
+        treated as a member even within a paid period.
+        """
+        return self.has_current_subscription and not self.has_inactive_member_status()
+
+    def has_inactive_member_status(self) -> bool:
+        """Whether this account's member record has a status that is not active.
+
+        Queried each time (not the cached ``member_profile``) so a status change shows
+        at once. The model is looked up in the app registry so accounts does not import
+        membership.
+        """
+        member_model = django_apps.get_model("membership", "Member")
+        return member_model.objects.filter(user=self, status__counts_as_active=False).exists()
+
+    @property
     def is_guest(self) -> bool:
-        """A registered account with no member role (ILMDAS-550)."""
-        return not self.is_member
+        """A registered account with no current membership (ILMDAS-550).
+
+        A suspended member still has a paid period, so they are not a guest: they
+        can't request a plan, and they aren't an active member either.
+        """
+        return not self.has_current_subscription
 
     @property
     def is_library_staff(self) -> bool:

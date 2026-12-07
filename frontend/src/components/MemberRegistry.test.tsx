@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemberRegistry } from "./MemberRegistry"
 import { ApiRequestError } from "@/lib/apiErrors"
 import type { Member } from "@/lib/members"
+import type { MemberStatusValue } from "@/lib/referenceData"
 
 jest.mock("@/lib/members", () => ({
   ...jest.requireActual("@/lib/members"),
@@ -10,7 +11,13 @@ jest.mock("@/lib/members", () => ({
   updateMember: jest.fn(),
 }))
 
+jest.mock("@/lib/referenceData", () => ({
+  ...jest.requireActual("@/lib/referenceData"),
+  fetchStatuses: jest.fn(),
+}))
+
 import { fetchMember, fetchMembers, updateMember } from "@/lib/members"
+import { fetchStatuses } from "@/lib/referenceData"
 
 const member: Member = {
   id: 7,
@@ -23,16 +30,42 @@ const member: Member = {
   category: "standard",
   category_name: "Standard",
   status: "active",
+  status_name: "Active",
+  is_active_member: true,
   user: 12,
   created_at: "2026-11-30T09:00:00Z",
 }
 
 const fullMember: Member = { ...member, email: "chaltu@example.org", phone: "+251911223344" }
 
+const statuses: MemberStatusValue[] = [
+  {
+    id: 1,
+    code: "active",
+    name: "Active",
+    description: "",
+    counts_as_active: true,
+    is_active: true,
+    is_system: true,
+    sort_order: 10,
+  },
+  {
+    id: 2,
+    code: "suspended",
+    name: "Suspended",
+    description: "",
+    counts_as_active: false,
+    is_active: true,
+    is_system: true,
+    sort_order: 20,
+  },
+]
+
 beforeEach(() => {
   jest.clearAllMocks()
   ;(fetchMembers as jest.Mock).mockResolvedValue([member])
   ;(fetchMember as jest.Mock).mockResolvedValue(fullMember)
+  ;(fetchStatuses as jest.Mock).mockResolvedValue(statuses)
 })
 
 test("there is no way to create a member by hand", async () => {
@@ -120,4 +153,33 @@ test("cancel closes the edit form without saving", async () => {
 
   expect(screen.queryByRole("form", { name: "Edit member" })).toBeNull()
   expect(updateMember).not.toHaveBeenCalled()
+})
+
+test("the status list comes from the server and marks statuses that are not active", async () => {
+  render(<MemberRegistry />)
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+  const form = await screen.findByRole("form", { name: "Edit member" })
+
+  const select = within(form).getByLabelText("Member status")
+  await within(select).findByRole("option", { name: "Suspended (not an active member)" })
+  expect(within(select).getByRole("option", { name: "Active" })).toBeInTheDocument()
+  expect(fetchStatuses).toHaveBeenCalledWith(true)
+})
+
+test("a member on a retired status keeps it in the list", async () => {
+  ;(fetchMember as jest.Mock).mockResolvedValue({
+    ...fullMember,
+    status: "on_hold",
+    status_name: "On hold",
+    is_active_member: false,
+  })
+  render(<MemberRegistry />)
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+  const form = await screen.findByRole("form", { name: "Edit member" })
+
+  const select = within(form).getByLabelText("Member status")
+  expect(
+    await within(select).findByRole("option", { name: "On hold (retired)" })
+  ).toBeInTheDocument()
+  expect(select).toHaveValue("on_hold")
 })

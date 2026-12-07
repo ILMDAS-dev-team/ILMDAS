@@ -25,6 +25,8 @@ const plan = {
   id: 1,
   name: "Standard",
   slug: "standard",
+  category: "standard",
+  category_name: "Standard",
   description: "",
   price: "250.00",
   currency: "ETB" as const,
@@ -54,6 +56,8 @@ const memberProfile: MyProfile = {
     category: "standard",
     category_name: "Standard",
     status: "active",
+    status_name: "Active",
+    is_active_member: true,
     created_at: "2026-11-30T09:00:00Z",
   },
   subscription: { id: 3, plan, starts_at: "2026-11-30T09:00:00Z", ends_at: "2027-11-30T09:00:00Z" },
@@ -247,4 +251,22 @@ test("switching accounts never shows the previous account's profile", async () =
   await first
   await waitFor(() => expect(screen.queryByText("MBR-2026-000001")).toBeNull())
   expect(screen.getByText("MBR-2026-000002")).toBeInTheDocument()
+})
+
+test("a suspended member within a paid period is shown their status, not 'expired'", async () => {
+  signedIn()
+  ;(fetchMyProfile as jest.Mock).mockResolvedValue({
+    ...memberProfile,
+    isMember: false,
+    member: {
+      ...memberProfile.member!,
+      status: "suspended",
+      status_name: "Suspended",
+      is_active_member: false,
+    },
+  })
+  render(<MemberProfile />)
+
+  expect(await screen.findByText(/but your status is suspended/)).toBeInTheDocument()
+  expect(screen.queryByText(/Expired\./)).toBeNull()
 })

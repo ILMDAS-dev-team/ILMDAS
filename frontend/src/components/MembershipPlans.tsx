@@ -107,7 +107,13 @@ function MyMembershipPanel({
   return (
     <section aria-labelledby="my-membership-heading">
       <h2 id="my-membership-heading">My membership</h2>
-      {membership.subscription ? (
+      {membership.subscription && membership.member?.is_active_member === false ? (
+        <p>
+          Your membership on the <strong>{membership.subscription.plan.name}</strong> plan is{" "}
+          {membership.member.status_name.toLowerCase()}, so member services are not available.
+          Please contact the library.
+        </p>
+      ) : membership.subscription ? (
         <p>
           You are a member on the <strong>{membership.subscription.plan.name}</strong> plan until{" "}
           {formatDate(membership.subscription.ends_at)}.

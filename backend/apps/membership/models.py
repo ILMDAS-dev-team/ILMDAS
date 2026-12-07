@@ -4,7 +4,9 @@ A guest becomes a member by requesting a plan, paying for it and, where the plan
 it, having their documents approved by staff. Approval creates a subscription and
 grants the member role in one transaction; expiry ends both (see ``services``).
 
-Membership plans also serve as the member categories (ILMDAS-33).
+Member categories and member statuses are reference data that a system administrator
+maintains (ILMDAS-33). A category holds only its identity and whether it is in use: fees
+stay on the plans, and each plan belongs to one category.
 """
 
 from __future__ import annotations
@@ -24,14 +26,109 @@ class Currency(models.TextChoices):
     USD = "USD", "US Dollar"
 
 
+class MemberCategory(models.Model):
+    """A member category, such as student or researcher (ILMDAS-33, FR-MEM-003).
+
+    Reference data, kept by a system administrator. It stores no fee: prices belong to
+    the plans in the category. Categories are retired, never deleted, because members
+    and plans keep pointing at them.
+    """
+
+    # As long as a plan slug, so migration 0005 can reuse each plan's slug.
+    code = models.SlugField(max_length=120, unique=True)
+    name = models.CharField(max_length=120, unique=True)
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(
+        default=True, help_text="Retired categories cannot be given to members or plans."
+    )
+    sort_order = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "name"]
+        verbose_name_plural = "member categories"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class MemberStatusCode(models.TextChoices):
+    """The statuses the code relies on (ILMDAS-32). They are seeded as system rows."""
+
+    ACTIVE = "active", "Active"
+    SUSPENDED = "suspended", "Suspended"
+    INACTIVE = "inactive", "Inactive"
+
+
+class MemberStatus(models.Model):
+    """A member status value (ILMDAS-33, FR-MEM-007).
+
+    Reference data, kept by a system administrator. ``counts_as_active`` decides
+    whether a member with this status is treated as an active member. The system rows
+    (``MemberStatusCode``) are used by approval and expiry, so they cannot be retired
+    and their meaning cannot change.
+    """
+
+    code = models.SlugField(max_length=32, unique=True)
+    name = models.CharField(max_length=120, unique=True)
+    description = models.TextField(blank=True)
+    counts_as_active = models.BooleanField(
+        default=False, help_text="Whether a member with this status is treated as active."
+    )
+    is_active = models.BooleanField(
+        default=True, help_text="Retired statuses cannot be given to members."
+    )
+    is_system = models.BooleanField(
+        default=False, editable=False, help_text="Used by the system; cannot be retired."
+    )
+    sort_order = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "name"]
+        verbose_name_plural = "member statuses"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+SYSTEM_MEMBER_STATUSES = (
+    # code, counts_as_active, sort_order
+    (MemberStatusCode.ACTIVE, True, 10),
+    (MemberStatusCode.SUSPENDED, False, 20),
+    (MemberStatusCode.INACTIVE, False, 30),
+)
+
+
+def seed_member_statuses() -> None:
+    """Create the system member statuses if they don't exist. Idempotent.
+
+    Migration 0005 seeds them too; this restores them after a test database flush.
+    """
+    for code, counts_as_active, sort_order in SYSTEM_MEMBER_STATUSES:
+        MemberStatus.objects.get_or_create(
+            code=code.value,
+            defaults={
+                "name": code.label,
+                "counts_as_active": counts_as_active,
+                "is_system": True,
+                "sort_order": sort_order,
+            },
+        )
+
+
 class MembershipPlan(models.Model):
     """A membership plan: its price, duration and benefits (ILMDAS-553).
 
-    Prices are data, not code. Plan prices are [TBC] in the SRS (ILMDAS-117).
+    Prices are data, not code. Plan prices are [TBC] in the SRS (ILMDAS-117). A member
+    approved on a plan gets the plan's category.
     """
 
     name = models.CharField(max_length=120, unique=True)
     slug = models.SlugField(max_length=120, unique=True)
+    category = models.ForeignKey(MemberCategory, on_delete=models.PROTECT, related_name="plans")
     description = models.TextField(blank=True)
     price = models.DecimalField(
         max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal("0"))]
@@ -202,14 +299,6 @@ class MembershipSubscription(models.Model):
         return self.expired_at is None and self.starts_at <= timezone.now() < self.ends_at
 
 
-class MemberStatus(models.TextChoices):
-    """Lifecycle of a member record (ILMDAS-32)."""
-
-    ACTIVE = "active", "Active"
-    SUSPENDED = "suspended", "Suspended"
-    INACTIVE = "inactive", "Inactive"
-
-
 class Member(models.Model):
     """A member's stable identifiers and profile (ILMDAS-32).
 
@@ -237,12 +326,15 @@ class Member(models.Model):
     last_name = models.CharField(max_length=150)
     email = models.EmailField(blank=True)
     phone = models.CharField(max_length=32, blank=True)
-    category = models.ForeignKey(MembershipPlan, on_delete=models.PROTECT, related_name="members")
-    status = models.CharField(
-        max_length=16,
-        choices=MemberStatus.choices,
-        default=MemberStatus.ACTIVE,
-        db_index=True,
+    category = models.ForeignKey(MemberCategory, on_delete=models.PROTECT, related_name="members")
+    # Stored as the status code (column ``status``), so ``status_id`` is e.g. "active".
+    status = models.ForeignKey(
+        MemberStatus,
+        to_field="code",
+        db_column="status",
+        on_delete=models.PROTECT,
+        related_name="members",
+        default=MemberStatusCode.ACTIVE.value,
     )
     # The subscribing account. One member record per account.
     user = models.OneToOneField(
@@ -263,23 +355,36 @@ class Member(models.Model):
     class Meta:
         ordering = ["-created_at", "-id"]
         indexes = [models.Index(fields=["category", "status"])]
-        constraints = [
-            models.CheckConstraint(
-                condition=Q(status__in=MemberStatus.values),
-                name="membership_member_status_valid",
-            ),
-        ]
 
     def __str__(self) -> str:
         return f"{self.member_number} ({self.first_name} {self.last_name})"
 
+    @property
+    def is_active_member(self) -> bool:
+        """Whether this member's status counts as active (ILMDAS-33)."""
+        return self.status.counts_as_active
+
     def save(self, *args, **kwargs) -> None:
-        """Keep the generated identifiers stable once the member exists."""
-        if not self._state.adding:
-            previous = Member.objects.filter(pk=self.pk).first()
-            if previous is not None and (
-                previous.member_number != self.member_number
-                or previous.digital_id != self.digital_id
-            ):
-                raise ValidationError("A member's number and digital ID cannot be changed.")
+        """Keep identifiers stable, and refuse retired categories and statuses.
+
+        A retired value is refused when it is given to a member (on create or when it
+        changes). A member whose category is retired later keeps it, so their profile
+        can still be edited.
+        """
+        previous = None if self._state.adding else Member.objects.filter(pk=self.pk).first()
+        if previous is not None and (
+            previous.member_number != self.member_number or previous.digital_id != self.digital_id
+        ):
+            raise ValidationError("A member's number and digital ID cannot be changed.")
+        errors: dict[str, str] = {}
+        if (previous is None or previous.category_id != self.category_id) and not (
+            MemberCategory.objects.filter(pk=self.category_id, is_active=True).exists()
+        ):
+            errors["category"] = "This member category is retired."
+        if (previous is None or previous.status_id != self.status_id) and not (
+            MemberStatus.objects.filter(code=self.status_id, is_active=True).exists()
+        ):
+            errors["status"] = "This member status is retired."
+        if errors:
+            raise ValidationError(errors)
         super().save(*args, **kwargs)

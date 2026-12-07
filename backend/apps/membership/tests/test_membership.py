@@ -33,6 +33,7 @@ from apps.membership.models import (
     MembershipSubscription,
 )
 from apps.membership.permissions import IsMember
+from apps.membership.testing import make_category, make_plan
 
 PDF_BYTES = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF"
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
@@ -71,7 +72,7 @@ def fake_storage(monkeypatch):
 
 @pytest.fixture
 def plan(db):
-    return MembershipPlan.objects.create(
+    return make_plan(
         name="Standard",
         slug="standard",
         price=Decimal("250.00"),
@@ -83,7 +84,7 @@ def plan(db):
 
 @pytest.fixture
 def documented_plan(db):
-    return MembershipPlan.objects.create(
+    return make_plan(
         name="Researcher",
         slug="researcher",
         price=Decimal("1250.00"),
@@ -158,6 +159,7 @@ def test_manager_creates_edits_and_retires_a_plan(api_client):
         {
             "name": "Student",
             "slug": "student",
+            "category": make_category("student").code,
             "price": "100.00",
             "currency": "ETB",
             "duration_months": 12,
@@ -198,6 +200,7 @@ def test_plan_values_are_validated(api_client, payload):
         {
             "name": "Bad",
             "slug": "bad",
+            "category": make_category("general").code,
             "price": "10.00",
             "currency": "ETB",
             "duration_months": 1,
@@ -222,10 +225,8 @@ def test_only_managers_and_administrators_manage_plans(api_client, roles):
 
 @pytest.mark.django_db
 def test_public_plan_list_shows_active_plans_with_formatted_prices(api_client, plan):
-    MembershipPlan.objects.create(
-        name="Old", slug="old", price=Decimal("5"), duration_months=1, is_active=False
-    )
-    MembershipPlan.objects.create(
+    make_plan(name="Old", slug="old", price=Decimal("5"), duration_months=1, is_active=False)
+    make_plan(
         name="Global", slug="global", price=Decimal("1500"), currency="USD", duration_months=12
     )
     response = api_client.get("/api/v1/membership/plans/")

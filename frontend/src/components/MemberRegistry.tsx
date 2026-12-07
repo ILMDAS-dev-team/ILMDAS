@@ -5,13 +5,11 @@ import { errorFields, errorMessage, type FieldErrors } from "@/lib/apiErrors"
 import {
   fetchMember,
   fetchMembers,
-  MEMBER_STATUSES,
-  MEMBER_STATUS_LABELS,
   updateMember,
   type Member,
-  type MemberStatus,
   type MemberUpdate,
 } from "@/lib/members"
+import { fetchStatuses, type MemberStatusValue } from "@/lib/referenceData"
 
 type Editing = {
   member: Member
@@ -41,6 +39,8 @@ function draftErrors(draft: MemberUpdate): FieldErrors {
  */
 export function MemberRegistry() {
   const [members, setMembers] = useState<Member[] | null>(null)
+  // Statuses still in use, for the status select (ILMDAS-33).
+  const [statuses, setStatuses] = useState<MemberStatusValue[]>([])
   const [editing, setEditing] = useState<Editing | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [error, setError] = useState<string | null>(null)
@@ -60,6 +60,12 @@ export function MemberRegistry() {
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    fetchStatuses(true)
+      .then(setStatuses)
+      .catch((caught) => setError(errorMessage(caught, "Could not load member statuses.")))
+  }, [])
 
   function set<K extends keyof MemberUpdate>(key: K, value: MemberUpdate[K]) {
     setEditing((current) =>
@@ -169,7 +175,7 @@ export function MemberRegistry() {
                   {member.first_name} {member.last_name}
                 </td>
                 <td>{member.category_name || member.category}</td>
-                <td>{MEMBER_STATUS_LABELS[member.status]}</td>
+                <td>{member.status_name || member.status}</td>
                 <td>{member.email || "—"}</td>
                 <td>{member.phone || "—"}</td>
                 <td>
@@ -192,7 +198,7 @@ export function MemberRegistry() {
           <h3>Edit {editing.member.member_number}</h3>
           <p>
             Category: {editing.member.category_name || editing.member.category}. Digital ID{" "}
-            {editing.member.digital_id}. The category follows the approved plan.
+            {editing.member.digital_id}. The category follows the approved plan&apos;s category.
           </p>
           {text("first_name", "First name")}
           {text("last_name", "Last name")}
@@ -202,15 +208,25 @@ export function MemberRegistry() {
             Member status
             <select
               value={editing.draft.status}
-              onChange={(event) => set("status", event.target.value as MemberStatus)}
+              onChange={(event) => set("status", event.target.value)}
               disabled={saving}
+              aria-invalid={fieldErrors.status ? true : undefined}
             >
-              {MEMBER_STATUSES.map((value) => (
-                <option key={value} value={value}>
-                  {MEMBER_STATUS_LABELS[value]}
+              {statuses.some((value) => value.code === editing.member.status) ? null : (
+                // Not loaded yet, or retired: keep the member's current status as it is.
+                <option value={editing.member.status}>
+                  {editing.member.status_name || editing.member.status}
+                  {statuses.length > 0 ? " (retired)" : ""}
+                </option>
+              )}
+              {statuses.map((value) => (
+                <option key={value.code} value={value.code}>
+                  {value.name}
+                  {value.counts_as_active ? "" : " (not an active member)"}
                 </option>
               ))}
             </select>
+            {fieldErrors.status ? <span role="alert">{fieldErrors.status}</span> : null}
           </label>
           <button type="submit" disabled={saving} aria-busy={saving}>
             {saving ? "Saving…" : "Save member"}

@@ -11,14 +11,15 @@ from apps.accounts.constants import ROLE_LIBRARIAN
 from apps.accounts.testing import make_user
 from apps.circulation import services as circulation
 from apps.membership import services
-from apps.membership.models import Member, MembershipPlan, MembershipSubscription
+from apps.membership.models import Member, MembershipSubscription
+from apps.membership.testing import make_plan
 
 PROFILE_URL = "/api/v1/membership/me/profile/"
 
 
 @pytest.fixture
 def plan(db):
-    return MembershipPlan.objects.create(
+    return make_plan(
         name="Standard",
         slug="standard",
         price=Decimal("250.00"),
