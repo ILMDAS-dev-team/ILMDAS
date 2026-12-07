@@ -15,6 +15,7 @@ from apps.audit.models import record_audit_event
 from apps.core.exceptions import ServiceUnavailable
 
 from .constants import RESOURCE_IDENTIFIER_PREFIX
+from .indexing import index_resource
 from .models import Resource
 
 EDITABLE_FIELDS = (
@@ -67,6 +68,7 @@ def create_resource(data: dict[str, Any], *, actor: Any, request: Any = None) ->
                 resource = Resource.objects.create(
                     identifier=new_resource_identifier(),
                     created_by=actor,
+                    updated_by=actor,
                     **data,
                 )
             break
@@ -76,6 +78,8 @@ def create_resource(data: dict[str, Any], *, actor: Any, request: Any = None) ->
         raise ServiceUnavailable()
 
     _audit("catalogue.resource.created", actor, resource, request)
+    if resource.status == Resource.ResourceStatus.PUBLISHED:
+        index_resource(resource, actor=actor, request=request)
     return resource
 
 
@@ -93,9 +97,15 @@ def update_resource(
             if getattr(locked, field) != value:
                 setattr(locked, field, value)
                 changed.append(field)
+        # Record the editor even when the request repeated the current values.
+        locked.updated_by = actor
         locked.save()
 
     _audit("catalogue.resource.updated", actor, locked, request, fields=changed)
+    if locked.status == Resource.ResourceStatus.PUBLISHED:
+        # An approved record is re-indexed after the row is committed. A failure is
+        # recorded on the row; it never rolls back this save.
+        index_resource(locked, actor=actor, request=request)
     return locked
 
 
@@ -107,7 +117,16 @@ def publish_resource(resource: Resource, *, actor: Any, request: Any = None) -> 
             return locked
         locked.status = Resource.ResourceStatus.PUBLISHED
         locked.published_at = timezone.now()
+        locked.updated_by = actor
         locked.save()
 
     _audit("catalogue.resource.published", actor, locked, request)
+    # Index after the database commit: the row remains authoritative if this fails.
+    index_resource(locked, actor=actor, request=request)
     return locked
+
+
+def reindex_resource(resource: Resource, *, actor: Any, request: Any = None) -> Resource:
+    """Retry indexing for a resource after a failed attempt."""
+    index_resource(resource, actor=actor, request=request)
+    return resource

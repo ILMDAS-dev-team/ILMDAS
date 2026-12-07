@@ -366,7 +366,7 @@ def test_status_lifecycle_values_activation_and_deactivation_fr_sec_002():
     # Deactivation lifecycle
     account.deactivate()
     account.refresh_from_db()
-    assert account.status == UserAccountStatus.INACTIVE
+    assert account.status == UserAccountStatus.DEACTIVATED
     assert account.is_active is False
 
     # Activation lifecycle
@@ -382,7 +382,7 @@ def test_status_lifecycle_values_activation_and_deactivation_fr_sec_002():
     assert account.is_active is False
 
     # Other lifecycle values
-    for lifecycle_status in (UserAccountStatus.PENDING, UserAccountStatus.DEACTIVATED):
+    for lifecycle_status in (UserAccountStatus.PENDING, UserAccountStatus.INACTIVE):
         account.status = lifecycle_status
         account.save()
         account.refresh_from_db()

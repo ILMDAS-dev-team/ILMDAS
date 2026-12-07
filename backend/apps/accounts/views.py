@@ -13,9 +13,13 @@ from django.contrib.auth import (
     logout,
     update_session_auth_hash,
 )
+from django.contrib.sessions.models import Session
 from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.http import Http404
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
@@ -308,6 +312,126 @@ class SessionView(APIView):
         data = UserProfileSerializer(request.user).data
         data["authenticated"] = True
         return Response(data)
+
+
+DISABLING_ACTIONS = {"suspend", "deactivate"}
+STATUS_ACTION_RESULT = {
+    "activate": UserAccountStatus.ACTIVE,
+    "suspend": UserAccountStatus.SUSPENDED,
+    "deactivate": UserAccountStatus.DEACTIVATED,
+}
+STATUS_PAST_TENSE = {
+    "activate": "activated",
+    "suspend": "suspended",
+    "deactivate": "deactivated",
+}
+# A pending account must finish registration (email verification or invite acceptance),
+# so activation starts from a disabled state only.
+ACTIVATABLE_STATUSES = {
+    UserAccountStatus.INACTIVE,
+    UserAccountStatus.SUSPENDED,
+    UserAccountStatus.DEACTIVATED,
+}
+
+
+def _revoke_user_sessions(user_id: int) -> None:
+    """Delete the user's active database sessions after the status change commits.
+
+    Session payloads are encoded, so rows cannot be filtered by user in SQL. Running
+    this after commit keeps the locked user and admin rows from being held during the
+    scan.
+    """
+    target_id = str(user_id)
+    keys_to_delete = [
+        session.session_key
+        for session in Session.objects.filter(expire_date__gte=timezone.now()).iterator(
+            chunk_size=2000
+        )
+        if session.get_decoded().get("_auth_user_id") == target_id
+    ]
+    if keys_to_delete:
+        Session.objects.filter(session_key__in=keys_to_delete).delete()
+
+
+class UserStatusChangeView(APIView):
+    """Change a user's account status (activate, suspend, deactivate)."""
+
+    permission_classes = [IsAuthenticated, HasRole]
+    required_role = ROLE_SYSTEM_ADMINISTRATOR
+
+    def post(self, request, user_id):
+        action = request.data.get("action")
+        if not isinstance(action, str) or action not in STATUS_ACTION_RESULT:
+            return Response({"detail": "Invalid action."}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            # Lock the target first. Admin rows are locked only when this action could
+            # remove the last active administrator, so ordinary changes do not wait on
+            # unrelated admin updates.
+            target_user = User.objects.select_for_update().filter(pk=user_id).first()
+            if target_user is None:
+                raise Http404("No User matches the given query.")
+
+            previous_status = target_user.status
+            desired_status = STATUS_ACTION_RESULT[action]
+
+            if action == "activate" and previous_status not in ACTIVATABLE_STATUSES:
+                raise Conflict("Only a suspended or deactivated account can be activated.")
+            if previous_status == desired_status:
+                raise Conflict(f"User is already {STATUS_PAST_TENSE[action]}.")
+
+            if (
+                action in DISABLING_ACTIONS
+                and target_user.is_administrator
+                and target_user.is_active
+            ):
+                # Lock the remaining active admins in pk order before counting, so two
+                # admins cannot disable each other at once and leave none.
+                other_admin_ids = (
+                    User.objects.filter(is_active=True)
+                    .filter(
+                        Q(is_superuser=True) | Q(user_roles__role__code=ROLE_SYSTEM_ADMINISTRATOR)
+                    )
+                    .exclude(pk=target_user.pk)
+                    .values("pk")
+                )
+                other_active_admins = list(
+                    User.objects.select_for_update().filter(pk__in=other_admin_ids).order_by("pk")
+                )
+                if not other_active_admins:
+                    raise Conflict("At least one active system administrator must remain.")
+
+            if action == "activate":
+                target_user.activate()
+            elif action == "suspend":
+                target_user.suspend()
+            else:
+                target_user.deactivate()
+
+            if action in DISABLING_ACTIONS:
+                user_pk = target_user.pk
+                transaction.on_commit(lambda: _revoke_user_sessions(user_pk))
+
+            record_audit_event(
+                action=f"account.{action}",
+                actor=request.user,
+                object_type="user",
+                object_id=str(target_user.id),
+                details={
+                    "target_user": target_user.username,
+                    "previous_status": previous_status,
+                    "status": target_user.status,
+                },
+                request=request,
+            )
+
+        return Response(
+            {
+                "detail": f"User {STATUS_PAST_TENSE[action]} successfully.",
+                "status": target_user.status,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 # Registration Views (ILMDAS-551, ILMDAS-552)
