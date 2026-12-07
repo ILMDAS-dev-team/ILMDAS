@@ -8,10 +8,43 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from apps.accounts.constants import ROLE_GUEST, ROLE_MEMBER, STAFF_ROLE_CODES
+from apps.accounts.contact_visibility import (
+    CONTACT_FIELDS,
+    ContactVisibility,
+    apply_contact_visibility,
+    request_contact_visibility,
+)
 from apps.accounts.models import Role, UserRole
 from apps.accounts.password_reset import find_password_reset_token
 
 User = get_user_model()
+
+
+class ContactVisibilitySerializerMixin:
+    """Apply the centralized contact-data rules to a serializer's output (ILMDAS-36).
+
+    The visibility is derived from the authenticated request and the record being
+    serialized, never from client input. Views must pass ``context={"request": request}``
+    so the caller's real identity and roles are used.
+    """
+
+    contact_fields: tuple[str, ...] = CONTACT_FIELDS
+
+    def contact_owner(self, instance):
+        """The account whose contact data the record carries.
+
+        Most serializers serialize a ``User`` directly, but a ``Member`` record keeps
+        the contact fields and points at its account. Override this to resolve
+        ownership correctly for those records.
+        """
+        return instance
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        visibility = request_contact_visibility(
+            self.context.get("request"), self.contact_owner(instance)
+        )
+        return apply_contact_visibility(data, visibility, self.contact_fields)
 
 
 # RBAC Role Serializers (ILMDAS-204, ILMDAS-205)
@@ -67,7 +100,7 @@ def role_list(user) -> list[dict[str, str]]:
     ]
 
 
-class UserSummarySerializer(serializers.ModelSerializer):
+class UserSummarySerializer(ContactVisibilitySerializerMixin, serializers.ModelSerializer):
     roles = serializers.SerializerMethodField()
 
     class Meta:
@@ -159,7 +192,7 @@ def _validate_new_password(password: str, user) -> None:
         raise serializers.ValidationError({"new_password": list(exc.messages)}) from exc
 
 
-class UserProfileSerializer(serializers.ModelSerializer):
+class UserProfileSerializer(ContactVisibilitySerializerMixin, serializers.ModelSerializer):
     isStaff = serializers.BooleanField(source="is_library_staff", read_only=True)
     isAdministrator = serializers.BooleanField(source="is_administrator", read_only=True)
     isArchivist = serializers.BooleanField(source="is_archivist", read_only=True)
@@ -181,6 +214,34 @@ class UserProfileSerializer(serializers.ModelSerializer):
             "isAdministrator",
             "isArchivist",
         ]
+
+    def get_roles(self, obj):
+        return role_list(obj)
+
+
+class MemberDetailSerializer(ContactVisibilitySerializerMixin, serializers.ModelSerializer):
+    """A member's profile for the member directory (ILMDAS-36).
+
+    Contact fields follow the centralized rules: full for the member themselves and
+    for authorized staff, masked for everyone else. ``status`` and ``roles`` are
+    directory metadata for the same audience, so other members don't see another
+    member's account state or role list.
+    """
+
+    roles = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = ["id", "username", "email", "first_name", "last_name", "status", "roles"]
+        read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        visibility = request_contact_visibility(self.context.get("request"), instance)
+        if visibility != ContactVisibility.FULL:
+            data.pop("status", None)
+            data.pop("roles", None)
+        return data
 
     def get_roles(self, obj):
         return role_list(obj)

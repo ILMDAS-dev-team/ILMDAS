@@ -47,6 +47,7 @@ from apps.accounts.serializers import (
     AccountLinkSerializer,
     AssignRoleSerializer,
     LoginSerializer,
+    MemberDetailSerializer,
     PasswordChangeSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
@@ -103,7 +104,7 @@ class UserListView(APIView):
 
     def get(self, request):
         users = User.objects.all().order_by("username")
-        serializer = UserSummarySerializer(users, many=True)
+        serializer = UserSummarySerializer(users, many=True, context={"request": request})
         return Response(serializer.data)
 
 
@@ -113,7 +114,64 @@ class CurrentUserRolesView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        serializer = UserSummarySerializer(request.user)
+        serializer = UserSummarySerializer(request.user, context={"request": request})
+        return Response(serializer.data)
+
+
+class MemberListView(APIView):
+    """Active member directory (ILMDAS-36).
+
+    Any authenticated caller may list active members and narrow the list with
+    ``?search=`` on name, username or email. Contact fields are shown in full only
+    to authorized staff (librarian, administrator); every other caller sees masked
+    values. The endpoint requires authentication, so contact fields are never part
+    of an anonymous response. Pending, suspended, inactive and deactivated accounts
+    stay out of the directory until they are active again.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        members = (
+            User.objects.filter(
+                user_roles__role__code=ROLE_MEMBER,
+                status=UserAccountStatus.ACTIVE,
+            )
+            .distinct()
+            .prefetch_related("user_roles__role")
+            .order_by("username")
+        )
+        search = request.query_params.get("search", "").strip()
+        if search:
+            members = members.filter(
+                Q(username__icontains=search)
+                | Q(email__icontains=search)
+                | Q(first_name__icontains=search)
+                | Q(last_name__icontains=search)
+            )
+        serializer = UserSummarySerializer(members, many=True, context={"request": request})
+        return Response(serializer.data)
+
+
+class MemberDetailView(APIView):
+    """A member's profile (ILMDAS-36).
+
+    Only member accounts are addressable, so staff and administrator accounts can't
+    be discovered or read through this endpoint. The member sees their own full
+    contact details, authorized staff see full details, and every other
+    authenticated caller sees masked values. Ownership is taken from the
+    authenticated account, so changing the id in the URL cannot reveal another
+    member's full contact information.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, user_id: int):
+        member = get_object_or_404(
+            User.objects.filter(user_roles__role__code=ROLE_MEMBER).distinct(),
+            pk=user_id,
+        )
+        serializer = MemberDetailSerializer(member, context={"request": request})
         return Response(serializer.data)
 
 
@@ -285,7 +343,7 @@ class LoginView(APIView):
             object_id=str(user.id),
             request=request,
         )
-        data = UserProfileSerializer(user).data
+        data = UserProfileSerializer(user, context={"request": request}).data
         data["authenticated"] = True
         return Response(data)
 
@@ -309,7 +367,7 @@ class SessionView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        data = UserProfileSerializer(request.user).data
+        data = UserProfileSerializer(request.user, context={"request": request}).data
         data["authenticated"] = True
         return Response(data)
 
@@ -541,7 +599,7 @@ class StaffAccountCreateView(APIView):
                 )
         email_sent = _send_account_email(send_staff_invite, user, request, "account.invite")
 
-        body = UserSummarySerializer(user).data
+        body = UserSummarySerializer(user, context={"request": request}).data
         body["status"] = user.status
         body["email_sent"] = email_sent
         return Response(body, status=status.HTTP_201_CREATED)

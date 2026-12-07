@@ -1,6 +1,7 @@
 "use client"
 
 import { FormEvent, useCallback, useEffect, useState } from "react"
+import { MaskedContact } from "@/components/MaskedContact"
 import { errorFields, errorMessage, type FieldErrors } from "@/lib/apiErrors"
 import {
   fetchMember,
@@ -176,8 +177,12 @@ export function MemberRegistry() {
                 </td>
                 <td>{member.category_name || member.category}</td>
                 <td>{member.status_name || member.status}</td>
-                <td>{member.email || "—"}</td>
-                <td>{member.phone || "—"}</td>
+                <td>
+                  <MaskedContact value={member.email} />
+                </td>
+                <td>
+                  <MaskedContact value={member.phone} />
+                </td>
                 <td>
                   <button
                     type="button"
