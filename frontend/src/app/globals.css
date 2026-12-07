@@ -4014,6 +4014,9 @@ select.catalogue-input {
   .catalogue-detail-sidebar > section {
     flex: 1;
     min-width: 280px;
+  }
+}
+
 /* ── About IQQO (public) ── */
 
 .about-page {
@@ -4022,7 +4025,13 @@ select.catalogue-input {
   max-width: 100vw;
   margin-left: calc(50% - 50vw);
   margin-right: calc(50% - 50vw);
-  font-family: "Ubuntu", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family:
+    "Ubuntu",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
   color: var(--home-ink);
   background: var(--home-bg);
 }
@@ -4033,7 +4042,12 @@ select.catalogue-input {
   background:
     radial-gradient(circle at 88% 18%, rgba(244, 187, 69, 0.22), transparent 40%),
     radial-gradient(circle at 14% 85%, rgba(43, 179, 149, 0.22), transparent 44%),
-    linear-gradient(135deg, var(--home-green-deep) 0%, var(--home-green-dark) 54%, var(--home-green) 100%);
+    linear-gradient(
+      135deg,
+      var(--home-green-deep) 0%,
+      var(--home-green-dark) 54%,
+      var(--home-green) 100%
+    );
   color: #ffffff;
 }
 
@@ -4208,7 +4222,9 @@ select.catalogue-input {
   background: var(--home-bg);
   border: 1px solid var(--home-border);
   border-top: 4px solid var(--home-teal);
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .about-value:nth-child(even) {

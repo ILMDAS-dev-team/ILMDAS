@@ -1,4 +1,4 @@
-import React from 'react';
+import React from "react"
 
 type CoreValue = {
   english: string
@@ -16,15 +16,33 @@ const CORE_VALUES: CoreValue[] = [
 ]
 
 const ACTIVITIES = [
-  { lead: "Research.", text: "Studies of Oromo history, culture, language and art, carried out with research ethics and professional standards." },
-  { lead: "Documentation and preservation.", text: "Collecting, describing and storing books, articles, images, audio and video, so the materials stay usable for future generations." },
-  { lead: "Publication and access.", text: "Sharing research results and collections with researchers, students and the public, in Afaan Oromoo, English and Amharic." },
-  { lead: "Contribution to development.", text: "Applying research to the economic and social development of the country, as set out in the mission." },
+  {
+    lead: "Research.",
+    text: "Studies of Oromo history, culture, language and art, carried out with research ethics and professional standards.",
+  },
+  {
+    lead: "Documentation and preservation.",
+    text: "Collecting, describing and storing books, articles, images, audio and video, so the materials stay usable for future generations.",
+  },
+  {
+    lead: "Publication and access.",
+    text: "Sharing research results and collections with researchers, students and the public, in Afaan Oromoo, English and Amharic.",
+  },
+  {
+    lead: "Contribution to development.",
+    text: "Applying research to the economic and social development of the country, as set out in the mission.",
+  },
 ]
 
 const AUDIENCES = [
-  { lead: "Researchers and students", text: "search the catalogue and the digital archive, and read approved materials." },
-  { lead: "Members", text: "borrow physical items, renew loans, pay fees, and keep track of their history." },
+  {
+    lead: "Researchers and students",
+    text: "search the catalogue and the digital archive, and read approved materials.",
+  },
+  {
+    lead: "Members",
+    text: "borrow physical items, renew loans, pay fees, and keep track of their history.",
+  },
   { lead: "The public", text: "can find open materials and learn about IQQO's work." },
   { lead: "Library and archive staff", text: "manage the collections and day-to-day services." },
 ]
@@ -55,26 +73,29 @@ export function AboutPage() {
           <p>
             The institute also documents and preserves the materials that record Oromo knowledge,
             including books, articles, images, audio and video. Documenting and preserving these
-            materials is part of the research itself, because later researchers depend on what is kept
-            today.
+            materials is part of the research itself, because later researchers depend on what is
+            kept today.
           </p>
         </div>
       </section>
 
       <hr className="about-divider" />
 
-      <section className="about-section about-section-tinted" aria-labelledby="about-vision-mission">
+      <section
+        className="about-section about-section-tinted"
+        aria-labelledby="about-vision-mission"
+      >
         <h2 id="about-vision-mission">Vision and mission</h2>
         <div className="about-vm-grid">
           <p className="about-vm-card about-vm-vision">
             <strong>Vision.</strong> To raise the Oromo nation by making its language, history,
-            culture and art the foundation of a free-thinking society, and to contribute to democratic
-            system building in Ethiopia and the Horn of Africa.
+            culture and art the foundation of a free-thinking society, and to contribute to
+            democratic system building in Ethiopia and the Horn of Africa.
           </p>
           <p className="about-vm-card about-vm-mission">
             <strong>Mission.</strong> To conduct scientific research on Oromo language, history,
-            culture and art, and to contribute to the economic, social and national development of the
-            country.
+            culture and art, and to contribute to the economic, social and national development of
+            the country.
           </p>
         </div>
       </section>
@@ -90,8 +111,12 @@ export function AboutPage() {
           {CORE_VALUES.map((value) => (
             <div className="about-value" key={value.english}>
               <h3>{value.english}</h3>
-              <p className="about-value-lang about-value-oromo" lang="om">{value.oromo}</p>
-              <p className="about-value-lang about-value-amharic" lang="am">{value.amharic}</p>
+              <p className="about-value-lang about-value-oromo" lang="om">
+                {value.oromo}
+              </p>
+              <p className="about-value-lang about-value-amharic" lang="am">
+                {value.amharic}
+              </p>
             </div>
           ))}
         </div>
@@ -116,9 +141,9 @@ export function AboutPage() {
         <h2 id="about-ilmdas">About ILMDAS</h2>
         <div className="about-ilmdas-stack">
           <p>
-            ILMDAS is the Integrated Library Management and Digital Archive System. It is a single web
-            system that handles the library&apos;s daily work and gives the public one place to find
-            and use IQQO&apos;s resources.
+            ILMDAS is the Integrated Library Management and Digital Archive System. It is a single
+            web system that handles the library&apos;s daily work and gives the public one place to
+            find and use IQQO&apos;s resources.
           </p>
           <p>
             For the public, ILMDAS offers a catalogue search that works in Afaan Oromoo, English and
@@ -131,14 +156,14 @@ export function AboutPage() {
             the library can show who changed what and when.
           </p>
           <p>
-            For members, ILMDAS provides a personal account with loans, due dates and history, online
-            payment of approved fees through CBE Birr and Telebirr, and access to the digital
+            For members, ILMDAS provides a personal account with loans, due dates and history,
+            online payment of approved fees through CBE Birr and Telebirr, and access to the digital
             collections that a member is allowed to use.
           </p>
           <p>
             Some materials are open to everyone. Others are limited to members, to researchers with
-            approval, or to staff. Access rules are set by IQQO for each item, and the system enforces
-            them on every page, file and download.
+            approval, or to staff. Access rules are set by IQQO for each item, and the system
+            enforces them on every page, file and download.
           </p>
         </div>
       </section>
@@ -158,7 +183,10 @@ export function AboutPage() {
 
       <hr className="about-divider" />
 
-      <section className="about-section about-section-dark" aria-labelledby="about-contact-background">
+      <section
+        className="about-section about-section-dark"
+        aria-labelledby="about-contact-background"
+      >
         <h2 id="about-contact-background">Contact and background</h2>
         <p className="about-address">
           <strong>Address:</strong> Oromia Cultural Center (Giddugala Aadaa Oromoo), Addis Ababa,
@@ -194,4 +222,4 @@ export function AboutPage() {
   )
 }
 
-export default AboutPage;
+export default AboutPage

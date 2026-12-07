@@ -268,13 +268,7 @@ export function CatalogueLanding() {
             <div className="catalogue-results">
               <div className="catalogue-results-header">
                 <p className="catalogue-results-count">
-                  {t("catalogue.records.pageInfo", {
-                    page,
-                    totalPages,
-                    start: (page - 1) * DEFAULT_PAGE_SIZE + 1,
-                    end: Math.min(page * DEFAULT_PAGE_SIZE, total),
-                    total,
-                  }) || `Page ${page} of ${totalPages} · ${total} resources`}
+                  `Page ${page} of ${totalPages} · ${total} resources`
                 </p>
               </div>
 
@@ -311,8 +305,7 @@ export function CatalogueLanding() {
                     ← {t("catalogue.records.previousPage")}
                   </button>
                   <span className="catalogue-page-info">
-                    {t("catalogue.records.pageInfo", { page, totalPages }) ||
-                      `Page ${page} of ${totalPages}`}
+                    `Page ${page} of ${totalPages}`
                   </span>
                   <button
                     onClick={() => handlePageChange(page + 1)}

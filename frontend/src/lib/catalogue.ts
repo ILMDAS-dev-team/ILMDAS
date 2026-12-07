@@ -6,6 +6,8 @@
  * assigns the stable identifier; clients never send it, so an edit keeps the same one.
  */
 
+import { sendJson } from "./apiErrors"
+
 export type ResourceType =
   | "ebook"
   | "book"

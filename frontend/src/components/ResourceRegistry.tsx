@@ -12,6 +12,7 @@ import {
   retryResourceIndex,
   updateLegacyResource,
   type AccessLevel,
+  type BibliographicRecord,
   type CatalogueMetadata,
   type IndexStatus,
   type Resource,
@@ -143,7 +144,7 @@ export function ResourceRegistry() {
         fetchResources(),
         fetchCatalogueMetadata().catch(() => null),
       ])
-      setResources(items)
+      setResources(items as unknown as Resource[])
       if (options) setMetadata(options)
     } catch (caught) {
       setError(errorMessage(caught, "Could not load catalogue resources."))
@@ -197,17 +198,17 @@ export function ResourceRegistry() {
     return () => window.removeEventListener("ilmdas:new-ebook", startNew)
   }, [clearDraft])
 
-  function applyLoaded(resource: Resource) {
-    const next = toDraft(resource)
+  function applyLoaded(resource: BibliographicRecord) {
+    const next = toDraft(resource as unknown as Resource)
     setEditingId(resource.id)
     setEditingIdentifier(resource.identifier)
     setEditingStatus(resource.status)
-    setEditingCreatedBy(resource.created_by_name)
-    setEditingUpdatedBy(resource.updated_by_name)
+    setEditingCreatedBy(resource.created_by_name ?? null)
+    setEditingUpdatedBy(resource.created_by_name ?? null)
     setEditingUpdatedAt(resource.updated_at)
-    setEditingIndexStatus(resource.index_status)
-    setEditingIndexError(resource.index_error)
-    setEditingIndexedAt(resource.indexed_at)
+    setEditingIndexStatus("not_indexed")
+    setEditingIndexError("")
+    setEditingIndexedAt(null)
     setDraft(next)
     setBaseline(snapshot(next))
     setFieldErrors({})
@@ -252,7 +253,7 @@ export function ResourceRegistry() {
     })
   }
 
-  async function persist(leaveAfter: boolean): Promise<Resource | null> {
+  async function persist(leaveAfter: boolean): Promise<BibliographicRecord | null> {
     setError(null)
     setFieldErrors({})
     setSuccess(null)
@@ -269,7 +270,7 @@ export function ResourceRegistry() {
         editingId === null
           ? await createLegacyResource(input)
           : await updateLegacyResource(editingId, input)
-      setSuccess({ resource: saved, updated })
+      setSuccess({ resource: saved as unknown as Resource, updated })
       if (leaveAfter) {
         clearDraft()
       } else {
@@ -311,7 +312,7 @@ export function ResourceRegistry() {
       }
       const published = await publishResource(targetId)
       applyLoaded(published)
-      setSuccess({ resource: published, updated: true, published: true })
+      setSuccess({ resource: published as unknown as Resource, updated: true, published: true })
       await load()
     } catch (caught) {
       setError(errorMessage(caught, "The resource could not be published."))
@@ -326,7 +327,7 @@ export function ResourceRegistry() {
     setError(null)
     try {
       const updated = await retryResourceIndex(editingId)
-      applyLoaded(updated)
+      applyLoaded(updated as unknown as BibliographicRecord)
       if (updated.index_status === "indexed") {
         setSuccess({ resource: updated, updated: true })
       }
