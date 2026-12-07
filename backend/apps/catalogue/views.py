@@ -36,7 +36,7 @@ class ResourceViewSet(
     client. Resources are edited, not deleted, so an identifier is never reused.
     """
 
-    queryset = Resource.objects.select_related("created_by").all()
+    queryset = Resource.objects.select_related("created_by", "updated_by").all()
     serializer_class = ResourceSerializer
     permission_classes = [IsAuthenticated, HasRole]
     required_roles = CATALOGUE_MANAGER_ROLES
