@@ -22,7 +22,7 @@ from apps.accounts.constants import ROLE_DIGITAL_ARCHIVIST, ROLE_SYSTEM_ADMINIST
 from apps.accounts.permissions import HasRole
 from apps.accounts.serializers import UserSummarySerializer
 from apps.accounts.throttling import UploadRateThrottle
-from apps.audit.models import record_audit_event
+from apps.audit.models import AuditOutcome, record_audit_event
 
 from .content_type import ALLOWED_MIME_TYPES, MAX_UPLOAD_SIZE, validate_upload_content
 from .exceptions import Conflict, ServiceUnavailable
@@ -330,14 +330,26 @@ class CatalogueIndexView(APIView):
 
         try:
             documents = rebuild_index()
-        except Exception:
+        except PermissionError as exc:
             record_audit_event(
                 action="search.index.rebuild.failed",
                 actor=request.user,
                 object_type="CatalogueIndex",
                 object_id=CatalogueIndex().index_name,
+                details={"error": str(exc)[:1000]},
                 request=request,
-                outcome="failure",
+                outcome=AuditOutcome.FAILURE,
+            )
+            return Response({"detail": str(exc)}, status=403)
+        except Exception as exc:
+            record_audit_event(
+                action="search.index.rebuild.failed",
+                actor=request.user,
+                object_type="CatalogueIndex",
+                object_id=CatalogueIndex().index_name,
+                details={"error": str(exc)[:1000]},
+                request=request,
+                outcome=AuditOutcome.FAILURE,
             )
             raise
         record_audit_event(

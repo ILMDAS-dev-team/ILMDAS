@@ -75,7 +75,8 @@ class CatalogueIndex:
     def _guard_non_production(self) -> None:
         if getattr(settings, "ENVIRONMENT", "development") == "production":
             raise PermissionError(
-                "Catalogue index rebuild is limited to non-production environments"
+                "Catalogue index rebuild and delete are disabled in production; "
+                "use the approved operational runbook."
             )
 
     def rebuild(

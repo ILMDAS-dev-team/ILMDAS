@@ -11,7 +11,7 @@ from apps.accounts.testing import make_user
 from apps.audit.models import AuditOutcome, AuditRecord
 from apps.catalogue import indexing, services
 from apps.catalogue.models import Resource
-from apps.core.search import CatalogueIndex
+from apps.core.search import CatalogueIndex, SearchNotConfigured
 
 RESOURCES_URL = "/api/v1/catalogue/resources/"
 
@@ -148,19 +148,21 @@ def test_index_failure_is_visible_without_losing_the_saved_record(
     assert response.status_code == 200
     assert response.data["status"] == Resource.ResourceStatus.PUBLISHED
     assert response.data["index_status"] == Resource.IndexStatus.FAILED
-    assert "unreachable" in response.data["index_error"]
+    # Staff see a safe message; the raw exception stays in logs and the audit trail.
+    assert response.data["index_error"] == indexing.SAFE_INDEX_ERROR
 
     stored = Resource.objects.get(pk=created.data["id"])
     assert stored.status == Resource.ResourceStatus.PUBLISHED
     assert stored.published_at is not None
     assert stored.index_status == Resource.IndexStatus.FAILED
-    assert "unreachable" in stored.index_error
+    assert stored.index_error == indexing.SAFE_INDEX_ERROR
     assert stored.last_index_attempt_at is not None
 
     failure = AuditRecord.objects.get(action="catalogue.index.failed")
     assert failure.outcome == AuditOutcome.FAILURE
     assert failure.actor == librarian
     assert failure.object_id == str(stored.pk)
+    assert failure.details["error"] == "search node is unreachable"
 
 
 @pytest.mark.django_db
@@ -222,7 +224,7 @@ def test_rebuild_command_recreates_the_index_from_approved_rows(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_rebuild_failure_is_reported_and_leaves_the_rows_untouched(monkeypatch):
+def test_rebuild_failure_marks_rows_failed_and_keeps_the_resource_rows(monkeypatch):
     actor = make_user("rebuilder2", ROLE_LIBRARIAN)
     resource = services.create_resource(_payload(), actor=actor)
     Resource.objects.filter(pk=resource.pk).update(status=Resource.ResourceStatus.PUBLISHED)
@@ -243,6 +245,10 @@ def test_rebuild_failure_is_reported_and_leaves_the_rows_untouched(monkeypatch):
     stored = Resource.objects.get(pk=resource.pk)
     assert stored.status == Resource.ResourceStatus.PUBLISHED
     assert stored.title == "Indexed catalogue record"
+    # A partial rebuild must not leave rows claiming the index is current.
+    assert stored.index_status == Resource.IndexStatus.FAILED
+    assert stored.index_error == indexing.SAFE_REBUILD_ERROR
+    assert stored.last_index_attempt_at is not None
     assert AuditRecord.objects.filter(
         action="search.index.rebuild.failed", outcome=AuditOutcome.FAILURE
     ).exists()
@@ -281,6 +287,55 @@ def test_rebuild_api_failure_is_observable_and_keeps_the_rows(api_client, fake_i
     assert AuditRecord.objects.filter(
         action="search.index.rebuild.failed", outcome=AuditOutcome.FAILURE
     ).exists()
+
+
+@pytest.mark.django_db
+def test_reindex_reads_the_latest_committed_row(fake_index):
+    actor = make_user("latest_editor", ROLE_LIBRARIAN)
+    resource = services.create_resource(_payload(title="Older title"), actor=actor)
+    services.publish_resource(resource, actor=actor)
+
+    # Another editor commits a newer value after this instance was loaded.
+    Resource.objects.filter(pk=resource.pk).update(title="Newer committed title")
+    services.reindex_resource(resource, actor=actor)
+
+    assert fake_index.documents[str(resource.pk)]["title"] == "Newer committed title"
+
+
+@pytest.mark.django_db
+def test_reindexing_a_draft_without_a_search_backend_is_not_a_failure(api_client, librarian):
+    class UnconfiguredIndex(FakeIndex):
+        def delete_document(self, document_id, *, refresh=True):
+            raise SearchNotConfigured("Elasticsearch is not configured")
+
+    index = UnconfiguredIndex()
+    with pytest.MonkeyPatch.context() as patcher:
+        patcher.setattr(indexing, "CatalogueIndex", lambda: index)
+        created = _create(api_client, librarian)
+        response = api_client.post(f"{RESOURCES_URL}{created.data['id']}/reindex/")
+
+    assert response.status_code == 200
+    assert response.data["index_status"] == Resource.IndexStatus.NOT_INDEXED
+    assert not AuditRecord.objects.filter(action="catalogue.index.failed").exists()
+
+
+@pytest.mark.django_db
+def test_rebuild_refused_in_production_does_not_mark_rows_failed(monkeypatch, settings):
+    actor = make_user("prod_rebuilder", ROLE_LIBRARIAN)
+    resource = services.create_resource(_payload(), actor=actor)
+    Resource.objects.filter(pk=resource.pk).update(status=Resource.ResourceStatus.PUBLISHED)
+
+    settings.ENVIRONMENT = "production"
+    settings.ELASTICSEARCH_URL = "https://search.example.org"
+    real_index = CatalogueIndex(index_name="ilmdas-catalogue")
+    monkeypatch.setattr(indexing, "CatalogueIndex", lambda: real_index)
+
+    with pytest.raises(PermissionError):
+        indexing.rebuild_index()
+
+    stored = Resource.objects.get(pk=resource.pk)
+    assert stored.index_status == Resource.IndexStatus.NOT_INDEXED
+    assert stored.index_error == ""
 
 
 # ---- Low-level index contract ----

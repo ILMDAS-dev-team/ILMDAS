@@ -328,11 +328,22 @@ export function ResourceRegistry() {
       if (updated.index_status === "indexed") {
         setSuccess({ resource: updated, updated: true })
       }
-      await load()
     } catch (caught) {
       setError(errorMessage(caught, "The search index could not be updated."))
+      return
     } finally {
       setRetryingIndex(false)
+    }
+
+    try {
+      await load()
+    } catch (caught) {
+      setError(
+        errorMessage(
+          caught,
+          "The resource list could not be refreshed. Reload the page to see the latest state."
+        )
+      )
     }
   }
 

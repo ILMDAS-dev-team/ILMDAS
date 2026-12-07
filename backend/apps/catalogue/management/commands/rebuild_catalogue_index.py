@@ -26,6 +26,16 @@ class Command(BaseCommand):
                 outcome=AuditOutcome.FAILURE,
             )
             raise CommandError(f"Catalogue index is not configured: {exc}") from exc
+        except PermissionError as exc:
+            record_audit_event(
+                action="search.index.rebuild.failed",
+                actor="system",
+                object_type="CatalogueIndex",
+                object_id=index.index_name,
+                details={"error": str(exc)[:1000]},
+                outcome=AuditOutcome.FAILURE,
+            )
+            raise CommandError(f"Catalogue index rebuild refused: {exc}") from exc
         except Exception as exc:
             record_audit_event(
                 action="search.index.rebuild.failed",
