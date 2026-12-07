@@ -67,6 +67,7 @@ def create_resource(data: dict[str, Any], *, actor: Any, request: Any = None) ->
                 resource = Resource.objects.create(
                     identifier=new_resource_identifier(),
                     created_by=actor,
+                    updated_by=actor,
                     **data,
                 )
             break
@@ -93,6 +94,8 @@ def update_resource(
             if getattr(locked, field) != value:
                 setattr(locked, field, value)
                 changed.append(field)
+        # Record the editor even when the request repeated the current values.
+        locked.updated_by = actor
         locked.save()
 
     _audit("catalogue.resource.updated", actor, locked, request, fields=changed)
@@ -107,6 +110,7 @@ def publish_resource(resource: Resource, *, actor: Any, request: Any = None) -> 
             return locked
         locked.status = Resource.ResourceStatus.PUBLISHED
         locked.published_at = timezone.now()
+        locked.updated_by = actor
         locked.save()
 
     _audit("catalogue.resource.published", actor, locked, request)

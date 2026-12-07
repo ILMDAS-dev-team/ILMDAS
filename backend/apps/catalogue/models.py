@@ -140,6 +140,15 @@ class Resource(models.Model):
         on_delete=models.SET_NULL,
         related_name="+",
     )
+    # The account responsible for the latest material change. ``created_by`` keeps
+    # the creator when a later editor or approver takes over.
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

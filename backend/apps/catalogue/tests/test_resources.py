@@ -87,6 +87,83 @@ def test_librarian_creates_a_resource_with_a_generated_identifier(api_client, li
 
 
 @pytest.mark.django_db
+def test_creation_records_the_actor_and_timestamps(api_client, librarian):
+    body = _create(api_client, librarian).data
+
+    assert body["created_by"] == librarian.pk
+    assert body["created_by_name"] == "lib1"
+    assert body["updated_by"] == librarian.pk
+    assert body["updated_by_name"] == "lib1"
+    assert body["created_at"]
+    assert body["updated_at"]
+
+    stored = Resource.objects.get(pk=body["id"])
+    assert stored.created_by == librarian
+    assert stored.updated_by == librarian
+    assert stored.created_at is not None
+    assert stored.updated_at is not None
+
+
+@pytest.mark.django_db
+def test_update_records_the_editor_and_keeps_the_creator(api_client, librarian):
+    created = _create(api_client, librarian).data
+    editor = make_user("editor1", ROLE_LIBRARIAN)
+    api_client.force_authenticate(editor)
+
+    response = api_client.patch(
+        f"{RESOURCES_URL}{created['id']}/", {"title": "Revised title"}, format="json"
+    )
+
+    assert response.status_code == 200
+    assert response.data["created_by"] == librarian.pk
+    assert response.data["created_by_name"] == "lib1"
+    assert response.data["updated_by"] == editor.pk
+    assert response.data["updated_by_name"] == "editor1"
+
+    stored = Resource.objects.get(pk=created["id"])
+    assert stored.created_by == librarian
+    assert stored.updated_by == editor
+    assert stored.updated_at >= stored.created_at
+
+
+@pytest.mark.django_db
+def test_publish_records_the_responsible_account(api_client, librarian):
+    created = _create(api_client, librarian).data
+    publisher = make_user("publisher1", ROLE_LIBRARIAN)
+    api_client.force_authenticate(publisher)
+
+    response = api_client.post(f"{RESOURCES_URL}{created['id']}/publish/")
+
+    assert response.status_code == 200
+    assert response.data["updated_by"] == publisher.pk
+    assert response.data["updated_by_name"] == "publisher1"
+
+    stored = Resource.objects.get(pk=created["id"])
+    assert stored.created_by == librarian
+    assert stored.updated_by == publisher
+
+
+@pytest.mark.django_db
+def test_clients_cannot_set_the_actor_or_timestamps(api_client, librarian):
+    other = make_user("other1", ROLE_LIBRARIAN)
+    response = _create(
+        api_client,
+        librarian,
+        created_by=other.pk,
+        updated_by=other.pk,
+        created_at="2020-01-01T00:00:00Z",
+        updated_at="2020-01-01T00:00:00Z",
+    )
+
+    assert response.status_code == 201
+    body = response.data
+    assert body["created_by"] == librarian.pk
+    assert body["updated_by"] == librarian.pk
+    assert body["created_at"] != "2020-01-01T00:00:00Z"
+    assert body["updated_at"] != "2020-01-01T00:00:00Z"
+
+
+@pytest.mark.django_db
 def test_only_title_and_resource_type_are_required(api_client, librarian):
     response = _create(
         api_client,
