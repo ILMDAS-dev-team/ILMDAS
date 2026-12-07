@@ -24,6 +24,7 @@ import {
   type RequestStatus,
   type StaffMembershipRequest,
 } from "@/lib/membership"
+import { DEFAULT_METADATA } from "@/lib/catalogue"
 import { fetchCategories, type MemberCategory } from "@/lib/referenceData"
 import {
   hasAnyRole,
@@ -315,6 +316,8 @@ type PlanDraft = {
   restricted_archive_access: boolean
   description: string
   benefits: string
+  /** Book subjects whose members-only books the plan opens (ILMDAS-547). */
+  covered_subjects: string[]
 }
 
 const EMPTY_DRAFT: PlanDraft = {
@@ -329,6 +332,7 @@ const EMPTY_DRAFT: PlanDraft = {
   restricted_archive_access: false,
   description: "",
   benefits: "",
+  covered_subjects: [],
 }
 
 function toDraft(plan: ManagedPlan): PlanDraft {
@@ -344,6 +348,7 @@ function toDraft(plan: ManagedPlan): PlanDraft {
     restricted_archive_access: plan.restricted_archive_access,
     description: plan.description,
     benefits: plan.benefits,
+    covered_subjects: plan.covered_subjects,
   }
 }
 
@@ -385,6 +390,15 @@ function PlanManager() {
 
   function set<K extends keyof PlanDraft>(key: K, value: PlanDraft[K]) {
     setDraft((current) => ({ ...current, [key]: value }))
+  }
+
+  function toggleSubject(code: string, checked: boolean) {
+    setDraft((current) => ({
+      ...current,
+      covered_subjects: checked
+        ? [...current.covered_subjects, code]
+        : current.covered_subjects.filter((value) => value !== code),
+    }))
   }
 
   function startEdit(plan: ManagedPlan) {
@@ -469,7 +483,7 @@ function PlanManager() {
               <tr key={plan.id}>
                 <td>{plan.name}</td>
                 <td>{plan.category_name || plan.category}</td>
-                <td>{plan.price_display}</td>
+                <td>{plan.is_free ? "Free" : plan.price_display}</td>
                 <td>{plan.duration_months} months</td>
                 <td>{plan.requires_documents ? "Required" : "Not needed"}</td>
                 <td>
@@ -532,6 +546,27 @@ function PlanManager() {
         </label>
         {input("duration_months", "Duration (months)")}
         {input("loan_limit", "Loan limit")}
+        <fieldset aria-describedby="plan-subjects-hint">
+          <legend>Book subjects this plan opens</legend>
+          <p id="plan-subjects-hint">
+            Members on this plan can read the members-only books in these subjects. Public books are
+            free for everyone.
+          </p>
+          {DEFAULT_METADATA.categories.map((subject) => (
+            <label key={subject.value}>
+              <input
+                type="checkbox"
+                checked={draft.covered_subjects.includes(subject.value)}
+                onChange={(event) => toggleSubject(subject.value, event.target.checked)}
+                disabled={saving}
+              />
+              {subject.label}
+            </label>
+          ))}
+          {fieldErrors.covered_subjects ? (
+            <span role="alert">{fieldErrors.covered_subjects}</span>
+          ) : null}
+        </fieldset>
         <label>
           <input
             type="checkbox"

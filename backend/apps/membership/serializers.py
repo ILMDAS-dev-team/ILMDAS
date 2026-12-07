@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
+from apps.catalogue.models import Resource
+
 from .models import (
     Member,
     MemberCategory,
@@ -29,7 +31,33 @@ PLAN_PUBLIC_FIELDS = [
     "restricted_archive_access",
     "benefits",
     "requires_documents",
+    "covered_subjects",
+    "covered_subject_labels",
+    "is_free",
 ]
+
+SUBJECT_LABELS = dict(Resource.Category.choices)
+
+
+class SubjectsField(serializers.MultipleChoiceField):
+    """Book subjects a plan opens (ILMDAS-547), kept as a sorted list."""
+
+    def __init__(self, **kwargs):
+        super().__init__(choices=Resource.Category.choices, **kwargs)
+
+    def to_internal_value(self, data):
+        return sorted(super().to_internal_value(data))
+
+    def to_representation(self, value):
+        return sorted(value or [])
+
+
+class PlanSubjectsMixin(serializers.Serializer):
+    covered_subject_labels = serializers.SerializerMethodField()
+    is_free = serializers.BooleanField(read_only=True)
+
+    def get_covered_subject_labels(self, plan: MembershipPlan) -> list[str]:
+        return [SUBJECT_LABELS.get(code, code) for code in sorted(plan.covered_subjects or [])]
 
 
 # ---- Reference data: member categories and statuses (ILMDAS-33) ----
@@ -100,10 +128,11 @@ class MemberStatusSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class PublicPlanSerializer(serializers.ModelSerializer):
-    """What guests see: active plans with their prices and benefits."""
+class PublicPlanSerializer(PlanSubjectsMixin, serializers.ModelSerializer):
+    """What guests see: active plans with their prices, benefits and book subjects."""
 
     price_display = serializers.CharField(read_only=True)
+    covered_subjects = SubjectsField(read_only=True)
     category = serializers.CharField(source="category.code", read_only=True)
     category_name = serializers.CharField(source="category.name", read_only=True)
 
@@ -113,10 +142,12 @@ class PublicPlanSerializer(serializers.ModelSerializer):
         read_only_fields = PLAN_PUBLIC_FIELDS
 
 
-class PlanManageSerializer(serializers.ModelSerializer):
-    """Staff create, edit and retire plans. Each plan belongs to a member category."""
+class PlanManageSerializer(PlanSubjectsMixin, serializers.ModelSerializer):
+    """Staff create, edit and retire plans. Each plan belongs to a member category and
+    opens the members-only books in its subjects (ILMDAS-547)."""
 
     price_display = serializers.CharField(read_only=True)
+    covered_subjects = SubjectsField(required=False)
     category = serializers.SlugRelatedField(
         slug_field="code", queryset=MemberCategory.objects.all()
     )

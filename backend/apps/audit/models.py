@@ -119,8 +119,15 @@ def record_audit_event(
     details: dict | None = None,
     request: Any = None,
     outcome: str = AuditOutcome.SUCCESS,
+    actor_from_request: bool = True,
 ) -> AuditRecord:
-    """Record a security or domain event in the audit trail."""
+    """Record a security or domain event in the audit trail.
+
+    By default the signed-in user of ``request`` is the actor. Pass
+    ``actor_from_request=False`` for a decision the system makes during someone's
+    request (e.g. starting a free plan): ``actor`` is used, and the request still
+    supplies the IP address and correlation ID.
+    """
     actor_obj = None
     actor_name = ""
     ip_address = None
@@ -128,7 +135,7 @@ def record_audit_event(
 
     if request is not None:
         user = getattr(request, "user", None)
-        if user is not None and getattr(user, "is_authenticated", False):
+        if actor_from_request and user is not None and getattr(user, "is_authenticated", False):
             actor_obj = user
             actor_name = user.get_username()
         ip_address = request.META.get("REMOTE_ADDR")
