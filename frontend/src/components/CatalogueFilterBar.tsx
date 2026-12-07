@@ -14,6 +14,16 @@ import {
   type CatalogueFilters,
 } from "@/lib/publicCatalogue"
 
+/** The filters the menus form doesn't own, carried along as hidden fields. */
+function hiddenFields(filters: CatalogueFilters): Record<string, string> {
+  return {
+    format: filters.format === "all" ? "" : filters.format,
+    q: filters.q,
+    language: filters.language,
+    access: filters.access,
+  }
+}
+
 type ChipOption = { value: string; label: string }
 
 function ChipGroup({
@@ -73,19 +83,34 @@ export function CatalogueFilterBar({ filters }: { filters: CatalogueFilters }) {
           ...ITEM_LANGUAGES.map((value) => ({ value, label: t(`catalogue.language.${value}`) })),
         ]}
       />
-      <div className="catalogue-selects">
+      {/*
+        A plain GET form, so the menus work without JavaScript and a menu change
+        never moves the page on its own (keyboard and screen-reader users choose,
+        then press Apply). With JavaScript the submit goes through the router for
+        clean URLs. The key resets the menus when the URL changes.
+      */}
+      <form
+        key={`${filters.category}|${filters.sort}`}
+        className="catalogue-selects"
+        action="/catalogue"
+        method="get"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const data = new FormData(event.currentTarget)
+          router.push(
+            catalogueHref(filters, {
+              category: String(data.get("category") ?? "") as CatalogueFilters["category"],
+              sort: String(data.get("sort") ?? "recent") as CatalogueFilters["sort"],
+            })
+          )
+        }}
+      >
+        {Object.entries(hiddenFields(filters)).map(([name, value]) =>
+          value ? <input key={name} type="hidden" name={name} value={value} /> : null
+        )}
         <label className="catalogue-select">
           <span>{t("catalogue.filter.category")}</span>
-          <select
-            value={filters.category}
-            onChange={(event) =>
-              router.push(
-                catalogueHref(filters, {
-                  category: event.target.value as CatalogueFilters["category"],
-                })
-              )
-            }
-          >
+          <select name="category" defaultValue={filters.category}>
             <option value="">{t("catalogue.filter.anyCategory")}</option>
             {CATEGORIES.map((category) => (
               <option key={category} value={category}>
@@ -96,14 +121,7 @@ export function CatalogueFilterBar({ filters }: { filters: CatalogueFilters }) {
         </label>
         <label className="catalogue-select">
           <span>{t("catalogue.sort")}</span>
-          <select
-            value={filters.sort}
-            onChange={(event) =>
-              router.push(
-                catalogueHref(filters, { sort: event.target.value as CatalogueFilters["sort"] })
-              )
-            }
-          >
+          <select name="sort" defaultValue={filters.sort}>
             {SORTS.map((sort) => (
               <option key={sort} value={sort}>
                 {t(`catalogue.sort.${sort}`)}
@@ -111,6 +129,9 @@ export function CatalogueFilterBar({ filters }: { filters: CatalogueFilters }) {
             ))}
           </select>
         </label>
+        <button type="submit" className="catalogue-apply">
+          {t("catalogue.apply")}
+        </button>
         {hasActiveFilters(filters) ? (
           <Link
             className="text-link"
@@ -119,7 +140,7 @@ export function CatalogueFilterBar({ filters }: { filters: CatalogueFilters }) {
             {t("catalogue.clear")}
           </Link>
         ) : null}
-      </div>
+      </form>
     </section>
   )
 }

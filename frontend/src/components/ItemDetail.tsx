@@ -108,7 +108,9 @@ export function ItemDetail({ id }: { id: number }) {
             </li>
           ) : null}
           <li>
-            <span aria-current="page">{item.title}</span>
+            <span aria-current="page" lang={item.language}>
+              {item.title}
+            </span>
           </li>
         </ol>
       </nav>
@@ -117,13 +119,17 @@ export function ItemDetail({ id }: { id: number }) {
         <ItemCover item={item} large />
         <div className="catalogue-detail-main">
           <ItemTag item={item} />
-          <h1>{item.title}</h1>
+          <h1 lang={item.language}>{item.title}</h1>
           <p className="catalogue-detail-byline">
             {[item.creator, item.publication_year].filter(Boolean).join(" · ")}
           </p>
-          <p className="catalogue-detail-description">
-            {item.description || t("catalogue.detail.noDescription")}
-          </p>
+          {item.description ? (
+            <p className="catalogue-detail-description" lang={item.language}>
+              {item.description}
+            </p>
+          ) : (
+            <p className="catalogue-detail-description">{t("catalogue.detail.noDescription")}</p>
+          )}
           <h2>{t("catalogue.detail.details")}</h2>
           <dl className="catalogue-detail-list">
             {details.map(([label, value]) => (

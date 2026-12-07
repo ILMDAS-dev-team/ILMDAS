@@ -43,7 +43,7 @@ function FeaturedItem({ item }: { item: CatalogueItem }) {
       <div>
         <span className="section-kicker">{t("catalogue.featured")}</span>
         <ItemTag item={item} />
-        <h2 id="catalogue-featured-title">
+        <h2 id="catalogue-featured-title" lang={item.language}>
           <Link href={`/catalogue/${item.id}`}>{item.title}</Link>
         </h2>
         <p>{itemMeta(item, t)}</p>

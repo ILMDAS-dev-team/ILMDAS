@@ -3512,6 +3512,23 @@ textarea:focus-visible {
   font-size: 14px;
 }
 
+.catalogue-apply {
+  min-height: 40px;
+  padding: 6px 16px;
+  border: 1px solid var(--home-green-dark);
+  border-radius: 8px;
+  background: var(--home-green-dark);
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.catalogue-apply:hover {
+  filter: brightness(1.1);
+}
+
 .catalogue-subjects h2,
 .catalogue-results-head h2 {
   margin: 0;

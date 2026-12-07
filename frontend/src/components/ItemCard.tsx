@@ -97,7 +97,8 @@ export function ItemCard({ item }: { item: CatalogueItem }) {
       <ItemCover item={item} />
       <div className="catalogue-item-body">
         <ItemTag item={item} />
-        <h3>
+        {/* The record's own language, so screen readers pronounce it right. */}
+        <h3 lang={item.language}>
           <Link href={href}>{item.title}</Link>
         </h3>
         <p className="catalogue-item-meta">{itemMeta(item, t)}</p>

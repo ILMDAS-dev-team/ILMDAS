@@ -112,13 +112,17 @@ test("filters are links, and the subject and sort menus change the URL", async (
     "/catalogue?format=audio&language=en"
   )
 
+  // Changing a menu doesn't navigate on its own; Apply does.
   fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), {
     target: { value: "title" },
   })
-  expect(push).toHaveBeenCalledWith("/catalogue?format=audio&language=om&sort=title")
   fireEvent.change(screen.getByRole("combobox", { name: "Category" }), {
     target: { value: "history" },
   })
-  expect(push).toHaveBeenLastCalledWith("/catalogue?format=audio&category=history&language=om")
+  expect(push).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }))
+  expect(push).toHaveBeenCalledWith(
+    "/catalogue?format=audio&category=history&language=om&sort=title"
+  )
   await screen.findByText(/item/, { selector: ".catalogue-results-count" })
 })

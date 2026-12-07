@@ -68,7 +68,7 @@ export function EbookReader({ id }: { id: number }) {
       <div className="catalogue">
         <SampleDataNotice />
         <div className="ebook-reader-locked">
-          <h1>{item.title}</h1>
+          <h1 lang={item.language}>{item.title}</h1>
           <AccessPanel item={item} />
           {back}
         </div>
@@ -82,7 +82,7 @@ export function EbookReader({ id }: { id: number }) {
       <SampleDataNotice />
       <header className="ebook-reader-bar">
         {back}
-        <h1>{item.title}</h1>
+        <h1 lang={item.language}>{item.title}</h1>
         {/* Phones often show PDFs only in their own viewer, not inside a page. */}
         <a className="text-link" href={url} target="_blank" rel="noopener noreferrer">
           {t("catalogue.reader.newTab")}
