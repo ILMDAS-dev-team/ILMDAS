@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { MembershipPlans } from "@/components/MembershipPlans"
 import { ApiRequestError } from "@/lib/apiErrors"
 import type { MembershipRequest, MyMembership, Plan } from "@/lib/membership"
@@ -19,6 +19,8 @@ const standard: Plan = {
   id: 1,
   name: "Standard",
   slug: "standard",
+  category: "general",
+  category_name: "General",
   description: "For most readers.",
   price: "250.00",
   currency: "ETB",
@@ -28,12 +30,17 @@ const standard: Plan = {
   restricted_archive_access: false,
   benefits: "",
   requires_documents: false,
+  covered_subjects: ["history"],
+  covered_subject_labels: ["History"],
+  is_free: false,
 }
 const researcher: Plan = {
   ...standard,
   id: 2,
   name: "Researcher",
   slug: "researcher",
+  category: "researcher",
+  category_name: "Researcher",
   price_display: "ETB 1,250.00",
   duration_months: 6,
   restricted_archive_access: true,
@@ -41,7 +48,14 @@ const researcher: Plan = {
 }
 
 const guest = { id: 5, username: "chaltu", email: "", roles: [{ code: "guest", name: "Guest" }] }
-const noMembership: MyMembership = { isMember: false, subscription: null, requests: [] }
+const noMembership: MyMembership = {
+  isMember: false,
+  subscription: null,
+  member: null,
+  requests: [],
+  upcoming_subscription: null,
+  renewal: { can_renew: true, opens_at: null, last_plan: null, last_ended_at: null },
+}
 
 function openRequest(plan: Plan): MembershipRequest {
   return {
@@ -82,9 +96,11 @@ test("visitors see the plans and are asked to sign in", async () => {
 
 test("a guest requests a plan and then sees the request status", async () => {
   ;(useAuth as jest.Mock).mockReturnValue({ user: guest, loading: false })
-  ;(fetchMyMembership as jest.Mock)
-    .mockResolvedValueOnce(noMembership)
-    .mockResolvedValueOnce({ ...noMembership, requests: [openRequest(standard)] })
+  ;(fetchMyMembership as jest.Mock).mockResolvedValueOnce(noMembership).mockResolvedValueOnce({
+    ...noMembership,
+    requests: [openRequest(standard)],
+    renewal: { ...noMembership.renewal, can_renew: false },
+  })
   ;(requestPlan as jest.Mock).mockResolvedValue(openRequest(standard))
   render(<MembershipPlans />)
 
@@ -103,6 +119,7 @@ test("a plan that needs documents offers an upload", async () => {
   ;(useAuth as jest.Mock).mockReturnValue({ user: guest, loading: false })
   ;(fetchMyMembership as jest.Mock).mockResolvedValue({
     ...noMembership,
+    ...noMembership,
     requests: [openRequest(researcher)],
   })
   ;(uploadDocument as jest.Mock).mockResolvedValue({ id: 1, original_name: "id.pdf" })
@@ -119,9 +136,11 @@ test("a plan that needs documents offers an upload", async () => {
 test("a current member sees their membership", async () => {
   ;(useAuth as jest.Mock).mockReturnValue({ user: guest, loading: false })
   ;(fetchMyMembership as jest.Mock).mockResolvedValue({
+    ...noMembership,
     isMember: true,
     subscription: { id: 1, plan: standard, starts_at: "2026-01-01", ends_at: "2027-01-01" },
     requests: [],
+    renewal: { ...noMembership.renewal, can_renew: false, opens_at: "2026-12-02" },
   })
   render(<MembershipPlans />)
 
@@ -131,6 +150,7 @@ test("a current member sees their membership", async () => {
 test("a rejected request shows the reason", async () => {
   ;(useAuth as jest.Mock).mockReturnValue({ user: guest, loading: false })
   ;(fetchMyMembership as jest.Mock).mockResolvedValue({
+    ...noMembership,
     ...noMembership,
     requests: [
       { ...openRequest(standard), status: "rejected", rejection_reason: "The ID has expired." },
@@ -151,4 +171,153 @@ test("shows the backend's conflict message", async () => {
 
   fireEvent.click((await screen.findAllByRole("button", { name: "Request this plan" }))[0])
   expect(await screen.findByRole("alert")).toHaveTextContent("already have a membership request")
+})
+
+test("a suspended member is told so and cannot request another plan", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: guest, loading: false })
+  ;(fetchMyMembership as jest.Mock).mockResolvedValue({
+    ...noMembership,
+    isMember: false,
+    subscription: { id: 1, plan: standard, starts_at: "2026-01-01", ends_at: "2027-01-01" },
+    member: {
+      member_number: "MBR-2026-000001",
+      digital_id: "DIG-1",
+      status: "suspended",
+      status_name: "Suspended",
+      is_active_member: false,
+    },
+    requests: [],
+    renewal: { ...noMembership.renewal, can_renew: false },
+  })
+  render(<MembershipPlans />)
+
+  expect(
+    await screen.findByText(/is suspended, so member services are not available/)
+  ).toBeInTheDocument()
+  expect(screen.queryByText(/You are a member on the/)).toBeNull()
+  for (const button of screen.queryAllByRole("button", { name: /request/i })) {
+    expect(button).toBeDisabled()
+  }
+})
+
+const free: Plan = {
+  ...standard,
+  id: 3,
+  name: "Free reader",
+  slug: "free-reader",
+  price: "0.00",
+  price_display: "ETB 0.00",
+  duration_months: 1,
+  covered_subjects: [],
+  covered_subject_labels: [],
+  is_free: true,
+}
+
+test("after expiry the member can renew their plan, and free plans come next", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: guest, loading: false })
+  ;(fetchPlans as jest.Mock).mockResolvedValue([researcher, free, standard])
+  ;(fetchMyMembership as jest.Mock).mockResolvedValue({
+    ...noMembership,
+    renewal: {
+      can_renew: true,
+      opens_at: null,
+      last_plan: standard,
+      last_ended_at: "2026-11-30T00:00:00Z",
+    },
+  })
+  ;(requestPlan as jest.Mock).mockResolvedValue(openRequest(standard))
+  render(<MembershipPlans />)
+
+  expect(await screen.findByText(/Free books stay open to you/)).toBeInTheDocument()
+  const cards = within(screen.getByRole("list", { name: "Membership plans" }))
+    .getAllByRole("heading", { level: 3 })
+    .map((heading) => heading.textContent)
+  expect(cards).toEqual(["Standard", "Free reader", "Researcher"])
+  expect(screen.getByRole("button", { name: "Start free plan" })).toBeEnabled()
+  expect(screen.getAllByText("Members-only books in: History", { exact: false })).toHaveLength(2)
+
+  fireEvent.click(screen.getByRole("button", { name: "Renew Standard" }))
+  await waitFor(() => expect(requestPlan).toHaveBeenCalledWith("standard"))
+})
+
+test("a free plan is labelled free", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: null, loading: false })
+  ;(fetchPlans as jest.Mock).mockResolvedValue([free])
+  render(<MembershipPlans />)
+  expect(await screen.findByText("Free")).toBeInTheDocument()
+})
+
+test("a current member is told when renewal opens", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: guest, loading: false })
+  ;(fetchMyMembership as jest.Mock).mockResolvedValue({
+    ...noMembership,
+    isMember: true,
+    subscription: { id: 1, plan: standard, starts_at: "2026-01-01", ends_at: "2027-01-01" },
+    renewal: { ...noMembership.renewal, can_renew: false, opens_at: "2026-12-02T00:00:00Z" },
+  })
+  render(<MembershipPlans />)
+
+  expect(await screen.findByText(/You can renew from/)).toBeInTheDocument()
+  for (const button of screen.getAllByRole("button", { name: /request this plan/i })) {
+    expect(button).toBeDisabled()
+  }
+})
+
+test("in the renewal window a member can renew, starting when the period ends", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: guest, loading: false })
+  ;(fetchMyMembership as jest.Mock).mockResolvedValue({
+    ...noMembership,
+    isMember: true,
+    subscription: { id: 1, plan: standard, starts_at: "2026-01-01", ends_at: "2027-01-01" },
+    renewal: { ...noMembership.renewal, can_renew: true, opens_at: "2026-12-02T00:00:00Z" },
+  })
+  render(<MembershipPlans />)
+
+  expect(await screen.findByText(/You can renew now/)).toBeInTheDocument()
+  expect(screen.getAllByRole("button", { name: /request this plan/i })[0]).toBeEnabled()
+})
+
+test("a member who has renewed sees when the next period starts", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: guest, loading: false })
+  const subscription = { id: 1, plan: standard, starts_at: "2026-01-01", ends_at: "2027-01-01" }
+  ;(fetchMyMembership as jest.Mock).mockResolvedValue({
+    ...noMembership,
+    isMember: true,
+    subscription,
+    upcoming_subscription: { ...subscription, id: 2, starts_at: "2027-01-01" },
+    renewal: { ...noMembership.renewal, can_renew: false },
+  })
+  render(<MembershipPlans />)
+
+  expect(await screen.findByText(/You have renewed/)).toBeInTheDocument()
+})
+
+test("a former member sees why their last request was rejected", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: guest, loading: false })
+  ;(fetchMyMembership as jest.Mock).mockResolvedValue({
+    ...noMembership,
+    requests: [{ ...openRequest(standard), status: "rejected", rejection_reason: "Expired ID." }],
+    renewal: {
+      can_renew: true,
+      opens_at: null,
+      last_plan: standard,
+      last_ended_at: "2026-11-30T00:00:00Z",
+    },
+  })
+  render(<MembershipPlans />)
+
+  expect(
+    await screen.findByText(/Your last request was not approved: Expired ID\./)
+  ).toBeInTheDocument()
+  expect(screen.getByText(/Free books stay open to you/)).toBeInTheDocument()
+})
+
+test("a free plan that needs documents is not promised to start at once", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: guest, loading: false })
+  ;(fetchMyMembership as jest.Mock).mockResolvedValue(noMembership)
+  ;(fetchPlans as jest.Mock).mockResolvedValue([{ ...free, requires_documents: true }])
+  render(<MembershipPlans />)
+
+  expect(await screen.findByRole("button", { name: "Request free plan" })).toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: "Start free plan" })).toBeNull()
 })

@@ -3,8 +3,8 @@
 Views stay thin and call these functions. Membership itself is the current
 subscription (see ``User.is_member``), so it ends the moment the period is over.
 Approval also grants the member role, marked ``source=membership``, for role lists
-and display; expiry removes that assignment. A member role an administrator assigned
-by hand (``source=manual``) is never removed here.
+and display; expiry removes that assignment. The member role can't be assigned or
+removed by hand (ILMDAS-32).
 
 Payment is recorded by staff for now (cash, bank transfer, or a reference from
 another channel). ``record_payment`` is the single entry point for "this request is
@@ -16,13 +16,15 @@ from __future__ import annotations
 
 import calendar
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.uploadedfile import UploadedFile
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.accounts.constants import ROLE_MEMBER
 from apps.accounts.models import Role, UserRole
@@ -33,10 +35,10 @@ from apps.core.storage import ObjectStorage, ObjectStorageError
 
 from .constants import (
     ALLOWED_DOCUMENT_TYPES,
-    DUPLICATE_MEMBER_MESSAGE,
     MAX_DOCUMENT_BYTES,
     MAX_DOCUMENTS_PER_REQUEST,
     MEMBER_NUMBER_PREFIX,
+    RENEWAL_WINDOW_DAYS,
 )
 from .models import (
     Member,
@@ -44,7 +46,12 @@ from .models import (
     MembershipPlan,
     MembershipRequest,
     MembershipSubscription,
-    MemberStatus,
+    MemberStatusCode,
+)
+
+RETIRED_CATEGORY_MESSAGE = "This plan's member category is retired."
+SUSPENDED_RENEWAL_MESSAGE = (
+    "Your membership is not active, so it can't be renewed. Please contact the library."
 )
 
 
@@ -69,7 +76,59 @@ def current_subscription(user: Any) -> MembershipSubscription | None:
     )
 
 
-def _audit(action: str, actor: Any, membership_request: MembershipRequest, request: Any, **details):
+def upcoming_subscription(user: Any) -> MembershipSubscription | None:
+    """A renewal that starts when the current period ends (ILMDAS-547)."""
+    return (
+        MembershipSubscription.objects.filter(
+            user=user, expired_at__isnull=True, starts_at__gt=timezone.now()
+        )
+        .select_related("plan")
+        .order_by("starts_at")
+        .first()
+    )
+
+
+def last_subscription(user: Any) -> MembershipSubscription | None:
+    """The most recent subscription, current or ended: the plan to offer for renewal."""
+    return (
+        MembershipSubscription.objects.filter(user=user)
+        .select_related("plan__category")
+        .order_by("-ends_at", "-id")
+        .first()
+    )
+
+
+def renewal_opens_at(subscription: MembershipSubscription) -> datetime:
+    """When a current member may start renewing."""
+    return subscription.ends_at - timedelta(days=RENEWAL_WINDOW_DAYS)
+
+
+def active_plan(user: Any) -> MembershipPlan | None:
+    """The plan of an active member (current subscription, active status), else None.
+
+    An expired or suspended member has none, so they read public books only.
+    """
+    if not getattr(user, "is_authenticated", False) or not user.is_member:
+        return None
+    subscription = current_subscription(user)
+    return subscription.plan if subscription else None
+
+
+def readable_subjects(user: Any) -> set[str]:
+    """Book subjects whose members-only books this account may read (ILMDAS-547)."""
+    plan = active_plan(user)
+    return set(plan.covered_subjects or []) if plan else set()
+
+
+def _audit(
+    action: str,
+    actor: Any,
+    membership_request: MembershipRequest,
+    request: Any,
+    *,
+    actor_from_request: bool = True,
+    **details,
+):
     record_audit_event(
         action=action,
         actor=actor,
@@ -81,28 +140,78 @@ def _audit(action: str, actor: Any, membership_request: MembershipRequest, reque
             **details,
         },
         request=request,
+        actor_from_request=actor_from_request,
     )
 
 
+def _check_renewal_allowed(user: Any) -> None:
+    """A current member may renew only in the last days of their period, and once."""
+    current = current_subscription(user)
+    if current is None:
+        return  # a guest, or a member whose plan ended: any plan, the same one included
+    if user.has_inactive_member_status():
+        raise Conflict(SUSPENDED_RENEWAL_MESSAGE)
+    opens_at = renewal_opens_at(current)
+    if timezone.now() < opens_at:
+        raise Conflict(
+            f"Your membership runs until {current.ends_at:%d %B %Y}. "
+            f"You can renew from {opens_at:%d %B %Y}."
+        )
+    upcoming = upcoming_subscription(user)
+    if upcoming is not None:
+        raise Conflict(
+            f"You have already renewed. Your next period starts on {upcoming.starts_at:%d %B %Y}."
+        )
+
+
 def create_request(user: Any, plan: MembershipPlan, *, request: Any = None) -> MembershipRequest:
-    """A guest asks for a plan. One open request per account at a time."""
-    if not plan.is_active:
+    """A guest, or a member in their renewal window, asks for a plan.
+
+    One open request per account at a time. A free plan that needs no documents
+    starts at once (ILMDAS-547); one that needs documents waits for staff approval
+    without a payment step.
+    """
+    if not plan.is_active or not plan.category.is_active:
         raise ValidationError({"plan": ["This plan is no longer available."]})
-    if current_subscription(user) is not None:
-        raise Conflict("You already have a current membership. Renewal is a separate step.")
-    if MembershipRequest.objects.filter(
-        user=user, status__in=MembershipRequest.OPEN_STATUSES
-    ).exists():
-        raise Conflict("You already have a membership request in progress.")
-    try:
-        with transaction.atomic():
-            membership_request = MembershipRequest.objects.create(
-                user=user, plan=plan, amount=plan.price, currency=plan.currency
-            )
-    except IntegrityError:  # a parallel request won the race for the open-request slot
-        raise Conflict("You already have a membership request in progress.") from None
-    _audit("membership.requested", user, membership_request, request, amount=str(plan.price))
+    with transaction.atomic():
+        # Lock the account so its requests run one at a time: a free plan is approved
+        # at once, which frees the open-request slot, so without this two quick
+        # requests could both pass the checks and stack two periods.
+        type(user).objects.select_for_update().filter(pk=user.pk).first()
+        _check_renewal_allowed(user)
+        if MembershipRequest.objects.filter(
+            user=user, status__in=MembershipRequest.OPEN_STATUSES
+        ).exists():
+            raise Conflict("You already have a membership request in progress.")
+        try:
+            with transaction.atomic():
+                membership_request = MembershipRequest.objects.create(
+                    user=user, plan=plan, amount=plan.price, currency=plan.currency
+                )
+        except IntegrityError:  # a parallel request won the race for the open-request slot
+            raise Conflict("You already have a membership request in progress.") from None
+        _audit("membership.requested", user, membership_request, request, amount=str(plan.price))
+        if plan.is_free:
+            membership_request = _start_free_plan(membership_request, request=request)
     return membership_request
+
+
+def _start_free_plan(membership_request: MembershipRequest, *, request: Any) -> MembershipRequest:
+    """No payment for a free plan. Without documents to check, it starts at once."""
+    with transaction.atomic():
+        locked = (
+            MembershipRequest.objects.select_for_update()
+            .select_related("plan__category", "user")
+            .get(pk=membership_request.pk)
+        )
+        locked.payment_method = MembershipRequest.PaymentMethod.OTHER
+        locked.payment_reference = "free plan"
+        locked.paid_at = timezone.now()
+        locked.status = MembershipRequest.Status.AWAITING_APPROVAL
+        locked.save()
+        if not locked.plan.requires_documents:
+            _start_subscription(locked, actor=None, request=request, via="free_plan")
+    return locked
 
 
 def upload_document(
@@ -230,11 +339,17 @@ def approve(membership_request: MembershipRequest, *, actor: Any, request: Any =
     with transaction.atomic():
         locked = (
             MembershipRequest.objects.select_for_update()
-            .select_related("plan", "user")
+            .select_related("plan__category", "user")
             .get(pk=membership_request.pk)
         )
+        # Separation of duties: staff who subscribe need another approver.
+        if locked.user_id == actor.pk:
+            raise PermissionDenied("You can't approve your own membership request.")
         if locked.status != MembershipRequest.Status.AWAITING_APPROVAL:
             raise Conflict("Only a paid request that is awaiting approval can be approved.")
+        # A member can't be given a retired category (ILMDAS-33).
+        if not locked.plan.category.is_active:
+            raise Conflict(RETIRED_CATEGORY_MESSAGE)
         if locked.plan.requires_documents:
             if not locked.documents.exists():
                 raise Conflict("This plan requires documents, and none have been uploaded.")
@@ -242,49 +357,88 @@ def approve(membership_request: MembershipRequest, *, actor: Any, request: Any =
                 raise Conflict(
                     "This plan requires documents. Open and verify one before approving."
                 )
-
-        now = timezone.now()
-        subscription = MembershipSubscription.objects.create(
-            user=locked.user,
-            plan=locked.plan,
-            request=locked,
-            starts_at=now,
-            ends_at=add_months(now, locked.plan.duration_months),
-        )
-        member_role = Role.objects.get(code=ROLE_MEMBER)
-        # A member role assigned by hand is kept as it is (and keeps its source).
-        UserRole.objects.get_or_create(
-            user=locked.user,
-            role=member_role,
-            defaults={"assigned_by": actor, "source": UserRole.Source.MEMBERSHIP},
-        )
-        locked.status = MembershipRequest.Status.APPROVED
-        locked.decided_by = actor
-        locked.decided_at = now
-        locked.save()
-
-        _audit(
-            "membership.approved",
-            actor,
-            locked,
-            request,
-            subscription_id=subscription.pk,
-            ends_at=subscription.ends_at.isoformat(),
-        )
-        record_audit_event(
-            action="role.assigned",
-            actor=actor,
-            object_type="UserRole",
-            object_id=str(locked.user.pk),
-            details={
-                "target_user": locked.user.get_username(),
-                "role_code": member_role.code,
-                "role_name": member_role.name,
-                "via": "membership_approval",
-            },
-            request=request,
+        subscription = _start_subscription(
+            locked, actor=actor, request=request, via="membership_approval"
         )
     return locked, subscription
+
+
+def _start_subscription(
+    locked: MembershipRequest, *, actor: Any, request: Any, via: str
+) -> MembershipSubscription:
+    """Start the subscription for a locked request and grant the member role.
+
+    ``actor`` is the approving staff member, or ``None`` when the system starts a free
+    plan. A renewal starts when the member's latest period ends, so there is no gap
+    and no overlap (ILMDAS-547). Must run inside the caller's transaction.
+    """
+    now = timezone.now()
+    latest_end = (
+        MembershipSubscription.objects.filter(
+            user=locked.user, expired_at__isnull=True, ends_at__gt=now
+        )
+        .order_by("-ends_at")
+        .values_list("ends_at", flat=True)
+        .first()
+    )
+    starts_at = max(now, latest_end) if latest_end else now
+    subscription = MembershipSubscription.objects.create(
+        user=locked.user,
+        plan=locked.plan,
+        request=locked,
+        starts_at=starts_at,
+        ends_at=add_months(starts_at, locked.plan.duration_months),
+    )
+    member_role = Role.objects.get(code=ROLE_MEMBER)
+    # get_or_create: the role from a lapsed subscription may still be held if the
+    # expiry job has not run yet, and a renewing member holds it already.
+    UserRole.objects.get_or_create(
+        user=locked.user,
+        role=member_role,
+        defaults={"assigned_by": actor, "source": UserRole.Source.MEMBERSHIP},
+    )
+    locked.status = MembershipRequest.Status.APPROVED
+    locked.decided_by = actor
+    locked.decided_at = now
+    locked.save()
+
+    # The system's own decisions are recorded as "system", not as the requesting guest;
+    # the request still gives the IP address and correlation ID.
+    audit_actor = actor if actor is not None else "system"
+    from_request = actor is not None
+    _audit(
+        "membership.approved",
+        audit_actor,
+        locked,
+        request,
+        actor_from_request=from_request,
+        subscription_id=subscription.pk,
+        starts_at=subscription.starts_at.isoformat(),
+        ends_at=subscription.ends_at.isoformat(),
+        renewal=starts_at > now,
+        free_plan=locked.plan.is_free,
+    )
+    record_audit_event(
+        action="role.assigned",
+        actor=audit_actor,
+        object_type="UserRole",
+        object_id=str(locked.user.pk),
+        details={
+            "target_user": locked.user.get_username(),
+            "role_code": member_role.code,
+            "role_name": member_role.name,
+            "via": via,
+        },
+        request=request,
+        actor_from_request=from_request,
+    )
+    # The member record (number and digital ID) exists only once a subscription is
+    # approved (ILMDAS-32). An early renewal moves the member to the new plan's
+    # category only when its period starts (see ``expire_memberships``).
+    ensure_member(
+        locked.user, locked.plan, actor=actor, request=request, move_category=starts_at <= now
+    )
+    return subscription
 
 
 def reject(
@@ -345,13 +499,31 @@ def expire_memberships(now: datetime | None = None) -> int:
                 .exists()
             )
             role_removed = False
-            if not still_current:
+            if still_current:
+                # A renewal follows on: the member takes the category of its plan now.
+                following = (
+                    MembershipSubscription.objects.filter(
+                        user=subscription.user, expired_at__isnull=True, ends_at__gt=now
+                    )
+                    .exclude(pk=subscription.pk)
+                    .select_related("plan__category")
+                    .order_by("starts_at")
+                    .first()
+                )
+                if following is not None:
+                    ensure_member(subscription.user, following.plan, actor=None)
+            else:
                 deleted, _ = UserRole.objects.filter(
                     user=subscription.user,
                     role__code=ROLE_MEMBER,
                     source=UserRole.Source.MEMBERSHIP,
                 ).delete()
                 role_removed = deleted > 0
+                # A member on any status that counts as active lapses to inactive.
+                # A suspended member (or another non-active status) keeps it.
+                Member.objects.filter(user=subscription.user, status__counts_as_active=True).update(
+                    status_id=MemberStatusCode.INACTIVE, updated_at=now
+                )
             record_audit_event(
                 action="membership.expired",
                 actor="system",
@@ -369,13 +541,12 @@ def expire_memberships(now: datetime | None = None) -> int:
 
 # ---- Member register (ILMDAS-32) ----
 #
-# A member is a distinct entity from a user account. Staff register members, the
-# server generates a stable member number and digital ID, and duplicate detection
-# warns before a record is written. Identifiers are never regenerated.
+# A member record holds the stable member number and digital ID of an account that
+# holds, or has held, an approved subscription. It is created by ``approve`` and
+# never by hand: subscribing is what makes someone a member. Renewal reuses the same
+# record, and identifiers are never regenerated.
 
-
-def _normalize(value: str) -> str:
-    return " ".join(value.split()).casefold()
+_IDENTIFIER_ATTEMPTS = 5
 
 
 def _member_number_candidate() -> str:
@@ -398,109 +569,84 @@ def _new_digital_id() -> str:
     return f"DIG-{uuid.uuid4().hex}"
 
 
-def find_duplicate_member(
-    *,
-    first_name: str,
-    last_name: str,
-    email: str = "",
-    phone: str = "",
-    exclude_pk: int | None = None,
-) -> Member | None:
-    """Return a member with matching identity details, or ``None``.
-
-    The rule is conservative: the full name must match and at least one contact
-    field (email or phone) must match. The result is used only to warn staff; it
-    never reveals the existing member's details to the caller.
-    """
-    candidates = Member.objects.filter(
-        first_name__iexact=first_name.strip(), last_name__iexact=last_name.strip()
-    )
-    if exclude_pk is not None:
-        candidates = candidates.exclude(pk=exclude_pk)
-
-    target_first = _normalize(first_name)
-    target_last = _normalize(last_name)
-    target_email = email.strip().casefold()
-    target_phone = phone.strip()
-    for member in candidates.iterator():
-        if _normalize(member.first_name) != target_first:
-            continue
-        if _normalize(member.last_name) != target_last:
-            continue
-        if target_email and member.email and member.email.strip().casefold() == target_email:
-            return member
-        if target_phone and member.phone and member.phone.strip() == target_phone:
-            return member
-    return None
-
-
 def _audit_member(action: str, actor: Any, member: Member, request: Any, **details: Any) -> None:
     # Only non-sensitive identifiers are recorded; names and contact details are not.
     record_audit_event(
         action=action,
-        actor=actor,
+        actor=actor if actor is not None else "system",
+        actor_from_request=actor is not None,
         object_type="Member",
         object_id=str(member.pk),
         details={
             "member_number": member.member_number,
-            "category": member.category.slug,
-            "status": member.status,
+            "category": member.category.code,
+            "status": member.status_id,
             **details,
         },
         request=request,
     )
 
 
-def create_member(
-    data: dict[str, Any],
-    *,
-    actor: Any,
-    request: Any = None,
-    confirm_duplicate: bool = False,
-) -> Member:
-    """Register a member, generating a member number and digital ID.
-
-    Duplicate detection blocks by default (a ``Conflict``); staff confirm to proceed.
-    Identifier collisions from concurrent registrations are retried, and the unique
-    constraints are the final guard.
-    """
-    first_name = str(data["first_name"]).strip()
-    last_name = str(data["last_name"]).strip()
-    email = str(data.get("email") or "").strip()
-    phone = str(data.get("phone") or "").strip()
-
-    if not confirm_duplicate and find_duplicate_member(
-        first_name=first_name, last_name=last_name, email=email, phone=phone
-    ):
-        raise Conflict(DUPLICATE_MEMBER_MESSAGE)
-
-    category = data["category"]
-    status = data.get("status") or MemberStatus.ACTIVE
-    user = data.get("user")
-
-    member: Member | None = None
-    for _ in range(5):
+def _create_member(user: Any, plan: MembershipPlan, *, actor: Any) -> Member:
+    """Insert a member with fresh identifiers, retrying only identifier collisions."""
+    for _ in range(_IDENTIFIER_ATTEMPTS):
+        member_number = _member_number_candidate()
+        digital_id = _new_digital_id()
         try:
             with transaction.atomic():
-                member = Member.objects.create(
-                    member_number=_member_number_candidate(),
-                    digital_id=_new_digital_id(),
-                    first_name=first_name,
-                    last_name=last_name,
-                    email=email,
-                    phone=phone,
-                    category=category,
-                    status=status,
+                return Member.objects.create(
+                    member_number=member_number,
+                    digital_id=digital_id,
+                    first_name=user.first_name or user.get_username(),
+                    last_name=user.last_name,
+                    email=user.email,
+                    category=plan.category,
+                    status_id=MemberStatusCode.ACTIVE,
                     user=user,
                     created_by=actor,
                 )
-            break
-        except IntegrityError:  # a parallel registration took the number; try again
-            member = None
-    if member is None:
-        raise ServiceUnavailable()
+        except IntegrityError:
+            # A parallel approval took the number: try the next one. Any other
+            # constraint failure is a real error and is raised as it is.
+            if not Member.objects.filter(
+                Q(member_number=member_number) | Q(digital_id=digital_id)
+            ).exists():
+                raise
+    raise ServiceUnavailable()
 
-    _audit_member("member.registered", actor, member, request)
+
+def ensure_member(
+    user: Any,
+    plan: MembershipPlan,
+    *,
+    actor: Any,
+    request: Any = None,
+    move_category: bool = True,
+) -> Member:
+    """Give an account with a newly approved subscription its member record.
+
+    The first approval creates the record and its identifiers. A later approval
+    (renewal or a new plan) keeps the identifiers, moves the member to the plan's
+    category and makes an inactive member active again. A suspended member stays
+    suspended: lifting a suspension is a staff decision. ``move_category=False`` keeps
+    the current category, for a renewal that starts later (ILMDAS-547).
+    """
+    member = Member.objects.select_for_update().filter(user=user).first()
+    if member is None:
+        member = _create_member(user, plan, actor=actor)
+        _audit_member("member.registered", actor, member, request)
+        return member
+
+    changed: list[str] = []
+    if move_category and member.category_id != plan.category_id:
+        member.category = plan.category
+        changed.append("category")
+    if member.status_id == MemberStatusCode.INACTIVE:
+        member.status_id = MemberStatusCode.ACTIVE
+        changed.append("status")
+    if changed:
+        member.save()
+        _audit_member("member.updated", actor, member, request, fields=changed)
     return member
 
 
@@ -510,45 +656,39 @@ def update_member(
     *,
     actor: Any,
     request: Any = None,
-    confirm_duplicate: bool = False,
 ) -> Member:
-    """Update a member's profile. The member number and digital ID never change."""
+    """Update a member's profile or status. Identifiers and category never change here.
+
+    ``status`` may be a ``MemberStatus`` or its code.
+    """
     with transaction.atomic():
-        locked = Member.objects.select_for_update().select_related("category").get(pk=member.pk)
-        first_name = str(data.get("first_name", locked.first_name)).strip()
-        last_name = str(data.get("last_name", locked.last_name)).strip()
-        email = str(data.get("email", locked.email)).strip()
-        phone = str(data.get("phone", locked.phone)).strip()
-
-        if not confirm_duplicate and find_duplicate_member(
-            first_name=first_name,
-            last_name=last_name,
-            email=email,
-            phone=phone,
-            exclude_pk=locked.pk,
-        ):
-            raise Conflict(DUPLICATE_MEMBER_MESSAGE)
-
+        locked = (
+            Member.objects.select_for_update(of=("self",))
+            .select_related("category", "status")
+            .get(pk=member.pk)
+        )
         changed: list[str] = []
-        for field, value in (
-            ("first_name", first_name),
-            ("last_name", last_name),
-            ("email", email),
-            ("phone", phone),
-        ):
+        for field in ("first_name", "last_name", "email", "phone"):
+            if field not in data:
+                continue
+            value = data[field]
+            if isinstance(value, str):
+                value = value.strip()
             if getattr(locked, field) != value:
+                setattr(locked, field, value)
                 changed.append(field)
-            setattr(locked, field, value)
-        if "category" in data and locked.category_id != data["category"].pk:
-            locked.category = data["category"]
-            changed.append("category")
-        if "status" in data and locked.status != data["status"]:
-            locked.status = data["status"]
-            changed.append("status")
-        if "user" in data and locked.user_id != getattr(data["user"], "pk", None):
-            locked.user = data["user"]
-            changed.append("user")
-        locked.save()
+        if "status" in data:
+            status_code = getattr(data["status"], "code", data["status"])
+            if locked.status_id != status_code:
+                locked.status_id = status_code
+                changed.append("status")
+        if not changed:
+            return locked
+        try:
+            locked.save()
+        except DjangoValidationError as error:
+            # e.g. a status retired while the form was open (ILMDAS-33).
+            raise ValidationError(error.message_dict) from None
 
     _audit_member("member.updated", actor, locked, request, fields=changed)
     return locked

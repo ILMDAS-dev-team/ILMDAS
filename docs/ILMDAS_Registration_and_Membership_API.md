@@ -7,7 +7,7 @@ All paths are under `/api/v1/`. Errors use the shared error format (`code`, `mes
 ## Roles and account status
 
 - **Every new account gets the `guest` role.** A guest can use public discovery and their own account pages. Existing accounts kept their roles when `guest` was added.
-- **Only an approved membership grants `member`.** The member role is removed again when the membership expires. Use the `apps.membership.permissions.IsMember` permission on member-only endpoints, such as borrowing.
+- **Only an approved membership grants `member`.** The member role is removed again when the membership expires. The role API (`POST users/{id}/roles/`) refuses `member` and `guest` (`400`), and `DELETE users/{id}/roles/member/` refuses a member role that came from a subscription (`409`). A member role assigned by hand before this rule can still be removed. Use the `apps.membership.permissions.IsMember` permission on member-only endpoints, such as borrowing.
 - **Pending accounts can't sign in.** Self-registered accounts and staff invites start as `pending`. They become `active` when the email is verified or the invite is accepted.
 
 ## Staff accounts (system administrator only)
@@ -42,22 +42,26 @@ Membership plans are also the member categories (ILMDAS-33). Plan prices are [TB
 
 ## Member register (librarian, manager, system administrator)
 
-A member record is separate from a user account. Most members are registered by staff
-without an account; `user` is only set when the member needs to sign in. The server
-generates `member_number` (for example `MBR-2026-000042`) and `digital_id` (for
-example `DIG-…`); both are stable and cannot be changed through the API.
+Subscribing is what makes someone a member. A member record is created when a paid
+membership request is approved (`POST membership/manage/requests/{id}/approve/`), and it
+always belongs to the account that subscribed. Staff can't create one by hand. The server
+generates `member_number` (for example `MBR-2026-000042`) and `digital_id` (for example
+`DIG-…`). Both are stable and can't be changed through the API.
+
+- **Renewal** (a later approval for the same account) keeps the same record and
+  identifiers. It moves `category` to the new plan and makes an `inactive` member
+  `active` again. A `suspended` member stays suspended.
+- **Expiry** (`expire_memberships`) sets an `active` member to `inactive` when the
+  account has no other current subscription.
 
 | Method and path | Body | Notes |
 |---|---|---|
 | `GET membership/manage/members/` | | The register, newest first. `email` and `phone` are masked in this list. |
 | `GET membership/manage/members/{id}/` | | Full member details, including the unmasked contact fields. |
-| `POST membership/manage/members/` | `first_name`, `last_name`, `email`, `phone`, `category` (plan slug), `status` (`active`, `suspended` or `inactive`) | `201`. Creates the member and generates the identifiers. `user` may also be supplied to link an account. |
-| `PUT`, `PATCH membership/manage/members/{id}/` | Any of the profile fields above | Updates the profile. The member number and digital ID are read-only and never change. |
-| `GET membership/manage/members/duplicate/?first_name=&last_name=&email=&phone=` | | Returns `{"duplicate": true\|false}`. It never returns the matching member's details. The name must match plus at least one contact field. |
+| `PUT`, `PATCH membership/manage/members/{id}/` | Any of `first_name`, `last_name`, `email`, `phone`, `status` (`active`, `suspended` or `inactive`) | Updates the profile or status. `member_number`, `digital_id`, `category` (follows the approved plan) and `user` are read-only. |
 
-Registration and update return `409` when the identity details may match an existing
-member. Resolve the warning by correcting the details, or send `confirm_duplicate: true`
-to write the record anyway. Every registration and update is audited.
+`POST membership/manage/members/` returns `405`. A change that alters nothing is not
+audited.
 
 ## Membership requests
 
@@ -65,7 +69,8 @@ to write the record anyway. Every registration and update is audited.
 |---|---|---|
 | `POST membership/requests/` | Signed-in account | Body: `{"plan": "<slug>"}`. Status `awaiting_payment`. The price is fixed when the request is made. An account can have one open request at a time, and none while it has a current membership. |
 | `POST membership/requests/{id}/documents/` | The request's owner | Multipart field `file`: PDF, JPEG or PNG, up to 5 MB, at most 5 per request. The type is checked from the file content. |
-| `GET membership/me/` | Signed-in account | `isMember`, the current `subscription`, and the account's `requests`. |
+| `GET membership/me/` | Signed-in account | `isMember` (true only while a subscription is current; the member role can't be assigned by hand), the current `subscription`, `member` (`member_number`, `digital_id`, `status`, or `null` before the first approval), and the account's `requests`. |
+| `GET membership/me/profile/` | Signed-in account | The caller's own profile (ILMDAS-35), read-only: `account`, `isMember`, `member` (`member_number`, `digital_id`, `first_name`, `last_name`, `email`, `phone`, `category`, `category_name`, `status`, `created_at`; `null` before the first approval, and kept after the subscription expires, when `isMember` is `false`), current `subscription`, and `loans` (`active`, `history`; empty until circulation adds loans). It takes no member id and ignores any in the query string. Sent with `Cache-Control: no-store`. Other methods return `405`. |
 
 ## Staff approval queue (librarian, manager, system administrator)
 
@@ -73,7 +78,7 @@ to write the record anyway. Every registration and update is audited.
 |---|---|---|
 | `GET membership/manage/requests/?status=` | | Default `awaiting_approval`. The other statuses are `awaiting_payment`, `approved` and `rejected`. |
 | `POST membership/manage/requests/{id}/payment/` | `method` (`cash`, `bank_transfer`, `telebirr`, `cbe_birr`, `card`, `other`), `reference` | Records the payment by hand. Status becomes `awaiting_approval`. |
-| `POST membership/manage/requests/{id}/approve/` | | Needs a recorded payment, plus at least one document if the plan requires documents. Starts the subscription and grants `member`. |
+| `POST membership/manage/requests/{id}/approve/` | | Needs a recorded payment, plus at least one document if the plan requires documents. Starts the subscription, grants `member`, and creates or renews the member record. Staff can't approve their own request (`403`); another approver must. |
 | `POST membership/manage/requests/{id}/reject/` | `reason` | The account stays a guest. If the request was already paid, refunds follow ILMDAS-118. |
 
 The payment providers (Telebirr, CBE Birr and cards, ILMDAS-544 to 546) will call `apps.membership.services.record_payment` from their verified callbacks. That is the same function that staff use today.
@@ -89,7 +94,7 @@ Run `python manage.py expire_memberships` daily, for example from cron. It ends 
 | Accounts | `account.staff.created`, `account.invite.accepted`, `account.registered`, `account.email_verified` |
 | Roles | `role.assigned` (from staff registration and from approval) |
 | Plans | `membership.plan.created`, `membership.plan.updated`, `membership.plan.retired` |
-| Members | `member.registered`, `member.updated` (identifiers only; names and contact details are not recorded) |
+| Members | `member.registered` (on first approval), `member.updated` (staff edits, renewal) — identifiers only; names and contact details are not recorded |
 | Requests | `membership.requested`, `membership.document_uploaded`, `membership.payment_recorded`, `membership.approved`, `membership.rejected` |
 | Expiry | `membership.expired` |
 

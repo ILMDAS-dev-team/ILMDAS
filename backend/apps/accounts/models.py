@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from django.apps import apps as django_apps
 from django.conf import settings
 from django.contrib.auth.hashers import UNUSABLE_PASSWORD_PREFIX, identify_hasher
 from django.contrib.auth.models import AbstractUser
@@ -17,7 +18,6 @@ from .constants import (
     ROLE_DIGITAL_ARCHIVIST,
     ROLE_GUEST,
     ROLE_LIBRARIAN,
-    ROLE_MEMBER,
     ROLE_NAMES,
     ROLE_SYSTEM_ADMINISTRATOR,
 )
@@ -91,7 +91,12 @@ def seed_roles() -> None:
 
 
 class UserAccountStatus(models.TextChoices):
-    """Lifecycle states for user accounts (FR-SEC-002)."""
+    """Lifecycle states for user accounts (FR-SEC-002).
+
+    ``DEACTIVATED`` is written by ``User.deactivate()`` and is the state for closed
+    accounts. ``INACTIVE`` is a generic disabled state kept for compatibility with
+    existing records and callers; it is not produced by the status-change API.
+    """
 
     PENDING = "pending", "Pending"
     ACTIVE = "active", "Active"
@@ -157,26 +162,46 @@ class User(AbstractUser):
         return self.password
 
     @property
-    def is_member(self) -> bool:
-        """A current membership, or a member role an administrator assigned by hand.
+    def has_current_subscription(self) -> bool:
+        """A paid membership period in force now (ILMDAS-554).
 
-        The role an approval grants is not enough on its own: once the subscription's
-        period is over the account stops being a member at once, even before the
-        expiry job removes that role.
+        The member role is not checked: once the period is over this is false at once,
+        even before the expiry job removes that role.
         """
         if not self.pk:
             return False
-        if self.user_roles.filter(role__code=ROLE_MEMBER, source=UserRole.Source.MANUAL).exists():
-            return True
         now = timezone.now()
         return self.subscriptions.filter(
             expired_at__isnull=True, starts_at__lte=now, ends_at__gt=now
         ).exists()
 
     @property
+    def is_member(self) -> bool:
+        """An active member: a current subscription and an active status (ILMDAS-32, 33).
+
+        A member whose status doesn't count as active, such as suspended, is not
+        treated as a member even within a paid period.
+        """
+        return self.has_current_subscription and not self.has_inactive_member_status()
+
+    def has_inactive_member_status(self) -> bool:
+        """Whether this account's member record has a status that is not active.
+
+        Queried each time (not the cached ``member_profile``) so a status change shows
+        at once. The model is looked up in the app registry so accounts does not import
+        membership.
+        """
+        member_model = django_apps.get_model("membership", "Member")
+        return member_model.objects.filter(user=self, status__counts_as_active=False).exists()
+
+    @property
     def is_guest(self) -> bool:
-        """A registered account with no member role (ILMDAS-550)."""
-        return not self.is_member
+        """A registered account with no current membership (ILMDAS-550).
+
+        A suspended member still has a paid period, so they are not a guest: they
+        can't request a plan, and they aren't an active member either.
+        """
+        return not self.has_current_subscription
 
     @property
     def is_library_staff(self) -> bool:
@@ -203,8 +228,10 @@ class User(AbstractUser):
         self.save(update_fields=["status", "is_active", "updated_at"])
 
     def deactivate(self) -> None:
-        """Deactivate the user account."""
-        self.status = UserAccountStatus.INACTIVE
+        """Deactivate the user account.
+        Sets status to DEACTIVATED and disables the account.
+        """
+        self.status = UserAccountStatus.DEACTIVATED
         self.is_active = False
         self.save(update_fields=["status", "is_active", "updated_at"])
 
@@ -249,6 +276,36 @@ class User(AbstractUser):
             guest = Role.objects.filter(code=ROLE_GUEST).first()
             if guest is not None:
                 UserRole.objects.get_or_create(user=self, role=guest)
+
+
+class PasswordResetToken(models.Model):
+    """A single-use password-reset secret (FR-SEC-002).
+
+    Only the SHA-256 digest is stored, so a database read cannot recover a usable
+    link. Expiry is checked when the token is redeemed.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="password_reset_tokens",
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    used_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["user", "used_at", "expires_at"],
+                name="accounts_pa_user_id_3d587d_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"reset token for {self.user} (used={self.used_at is not None})"
 
 
 UserAccount = User

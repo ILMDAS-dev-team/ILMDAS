@@ -4,21 +4,25 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
-from apps.accounts.models import User
 from apps.accounts.serializers import ContactVisibilitySerializerMixin
+from apps.catalogue.models import Resource
 
 from .models import (
     Member,
+    MemberCategory,
     MembershipDocument,
     MembershipPlan,
     MembershipRequest,
     MembershipSubscription,
+    MemberStatus,
 )
 
 PLAN_PUBLIC_FIELDS = [
     "id",
     "name",
     "slug",
+    "category",
+    "category_name",
     "description",
     "price",
     "currency",
@@ -28,13 +32,110 @@ PLAN_PUBLIC_FIELDS = [
     "restricted_archive_access",
     "benefits",
     "requires_documents",
+    "covered_subjects",
+    "covered_subject_labels",
+    "is_free",
 ]
 
+SUBJECT_LABELS = dict(Resource.Category.choices)
 
-class PublicPlanSerializer(serializers.ModelSerializer):
-    """What guests see: active plans with their prices and benefits."""
+
+class SubjectsField(serializers.MultipleChoiceField):
+    """Book subjects a plan opens (ILMDAS-547), kept as a sorted list."""
+
+    def __init__(self, **kwargs):
+        super().__init__(choices=Resource.Category.choices, **kwargs)
+
+    def to_internal_value(self, data):
+        return sorted(super().to_internal_value(data))
+
+    def to_representation(self, value):
+        return sorted(value or [])
+
+
+class PlanSubjectsMixin(serializers.Serializer):
+    covered_subject_labels = serializers.SerializerMethodField()
+    is_free = serializers.BooleanField(read_only=True)
+
+    def get_covered_subject_labels(self, plan: MembershipPlan) -> list[str]:
+        return [SUBJECT_LABELS.get(code, code) for code in sorted(plan.covered_subjects or [])]
+
+
+# ---- Reference data: member categories and statuses (ILMDAS-33) ----
+
+
+class MemberCategorySerializer(serializers.ModelSerializer):
+    """A member category. ``code`` is fixed once created; retire with ``is_active``."""
+
+    class Meta:
+        model = MemberCategory
+        fields = ["id", "code", "name", "description", "is_active", "sort_order"]
+        read_only_fields = ["id"]
+
+    def validate_code(self, value: str) -> str:
+        if self.instance is not None and value != self.instance.code:
+            raise serializers.ValidationError("A category's code can't be changed.")
+        return value
+
+    def validate_is_active(self, value: bool) -> bool:
+        # A paid request in a retired category could never be approved.
+        if self.instance is not None and self.instance.is_active and not value:
+            in_progress = MembershipRequest.objects.filter(
+                plan__category=self.instance, status__in=MembershipRequest.OPEN_STATUSES
+            ).count()
+            if in_progress:
+                raise serializers.ValidationError(
+                    f"{in_progress} membership request(s) in this category are in progress. "
+                    "Approve or reject them before retiring it."
+                )
+        return value
+
+
+class MemberStatusSerializer(serializers.ModelSerializer):
+    """A member status. System statuses keep their code, meaning and active state."""
+
+    class Meta:
+        model = MemberStatus
+        fields = [
+            "id",
+            "code",
+            "name",
+            "description",
+            "counts_as_active",
+            "is_active",
+            "is_system",
+            "sort_order",
+        ]
+        read_only_fields = ["id", "is_system"]
+
+    def validate_code(self, value: str) -> str:
+        if self.instance is not None and value != self.instance.code:
+            raise serializers.ValidationError("A status's code can't be changed.")
+        return value
+
+    def validate(self, attrs: dict) -> dict:
+        instance = self.instance
+        if instance is not None and instance.is_system:
+            errors = {}
+            if attrs.get("is_active", True) is False:
+                errors["is_active"] = ["A system status can't be retired."]
+            if (
+                "counts_as_active" in attrs
+                and attrs["counts_as_active"] != instance.counts_as_active
+            ):
+                errors["counts_as_active"] = ["A system status's meaning can't be changed."]
+            if errors:
+                raise serializers.ValidationError(errors)
+        return attrs
+
+
+class PublicPlanSerializer(PlanSubjectsMixin, serializers.ModelSerializer):
+    """What guests see: active plans with their prices, benefits and book subjects."""
 
     price_display = serializers.CharField(read_only=True)
+    covered_subjects = SubjectsField(read_only=True)
+    category = serializers.CharField(source="category.code", read_only=True)
+    category_name = serializers.CharField(source="category.name", read_only=True)
 
     class Meta:
         model = MembershipPlan
@@ -42,15 +143,36 @@ class PublicPlanSerializer(serializers.ModelSerializer):
         read_only_fields = PLAN_PUBLIC_FIELDS
 
 
-class PlanManageSerializer(serializers.ModelSerializer):
-    """Staff create, edit and retire plans."""
+class PlanManageSerializer(PlanSubjectsMixin, serializers.ModelSerializer):
+    """Staff create, edit and retire plans. Each plan belongs to a member category and
+    opens the members-only books in its subjects (ILMDAS-547)."""
 
     price_display = serializers.CharField(read_only=True)
+    covered_subjects = SubjectsField(required=False)
+    category = serializers.SlugRelatedField(
+        slug_field="code", queryset=MemberCategory.objects.all()
+    )
+    category_name = serializers.CharField(source="category.name", read_only=True)
+    category_is_active = serializers.BooleanField(source="category.is_active", read_only=True)
 
     class Meta:
         model = MembershipPlan
-        fields = [*PLAN_PUBLIC_FIELDS, "is_active", "sort_order", "created_at", "updated_at"]
-        read_only_fields = ["id", "price_display", "created_at", "updated_at"]
+        fields = [
+            *PLAN_PUBLIC_FIELDS,
+            "category_is_active",
+            "is_active",
+            "sort_order",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "price_display", "category_name", "created_at", "updated_at"]
+
+    def validate_category(self, value: MemberCategory) -> MemberCategory:
+        # A plan already in a category that was retired later may still be edited.
+        unchanged = self.instance is not None and self.instance.category_id == value.pk
+        if not value.is_active and not unchanged:
+            raise serializers.ValidationError("This member category is retired.")
+        return value
 
 
 class DocumentSerializer(serializers.ModelSerializer):
@@ -133,44 +255,19 @@ class RejectSerializer(serializers.Serializer):
 # ---- Member register (ILMDAS-32) ----
 
 
-def mask_email(email: str) -> str:
-    """Mask a member's email for list views, e.g. ``j***e@example.org``."""
-    if not email or "@" not in email:
-        return ""
-    local, _, domain = email.partition("@")
-    if len(local) <= 1:
-        masked = "*"
-    elif len(local) <= 2:
-        masked = f"{local[0]}*"
-    else:
-        masked = f"{local[0]}{'*' * (len(local) - 2)}{local[-1]}"
-    return f"{masked}@{domain}"
-
-
-def mask_phone(phone: str) -> str:
-    """Mask a member's phone number, keeping only the last four characters."""
-    value = phone.strip()
-    if not value:
-        return ""
-    if len(value) <= 4:
-        return "*" * len(value)
-    return f"{'*' * (len(value) - 4)}{value[-4:]}"
-
-
 class MemberSerializer(serializers.ModelSerializer):
-    """Create, update and read a member. Identifiers are server-owned and read-only."""
+    """Read and update a member. Identifiers, category and account are server-owned.
 
-    category = serializers.SlugRelatedField(
-        slug_field="slug", queryset=MembershipPlan.objects.all()
-    )
+    The category follows the member's approved subscription, and the account is the
+    one that subscribed, so staff edit only the profile and the status here.
+    """
+
+    category = serializers.CharField(source="category.code", read_only=True)
     category_name = serializers.CharField(source="category.name", read_only=True)
-    user = serializers.PrimaryKeyRelatedField(
-        queryset=User.objects.all(), required=False, allow_null=True
-    )
-    member_number = serializers.CharField(read_only=True)
-    digital_id = serializers.CharField(read_only=True)
-    # Staff confirm a duplicate warning to write the record anyway.
-    confirm_duplicate = serializers.BooleanField(required=False, default=False, write_only=True)
+    status_name = serializers.CharField(source="status.name", read_only=True)
+    is_active_member = serializers.BooleanField(read_only=True)
+    status = serializers.SlugRelatedField(slug_field="code", queryset=MemberStatus.objects.all())
+    user = serializers.PrimaryKeyRelatedField(read_only=True)
 
     class Meta:
         model = Member
@@ -185,11 +282,12 @@ class MemberSerializer(serializers.ModelSerializer):
             "category",
             "category_name",
             "status",
+            "status_name",
+            "is_active_member",
             "user",
             "created_by",
             "created_at",
             "updated_at",
-            "confirm_duplicate",
         ]
         read_only_fields = [
             "id",
@@ -200,25 +298,60 @@ class MemberSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
-    def validate_user(self, user):
-        if user is None:
-            return user
-        existing = Member.objects.filter(user=user)
-        if self.instance is not None:
-            existing = existing.exclude(pk=self.instance.pk)
-        if existing.exists():
-            raise serializers.ValidationError("This account is already linked to a member.")
-        return user
+    def validate_status(self, value: MemberStatus) -> MemberStatus:
+        # A member keeps a status retired after it was given; a new one must be in use.
+        unchanged = self.instance is not None and self.instance.status_id == value.code
+        if not value.is_active and not unchanged:
+            raise serializers.ValidationError("This member status is retired.")
+        return value
 
 
-class MemberListSerializer(serializers.ModelSerializer):
-    """A member in the staff register. Contact details are masked in list views."""
+class MemberSelfSerializer(serializers.ModelSerializer):
+    """A member's own record, shown on their profile (ILMDAS-35). Read-only.
 
-    category = serializers.CharField(source="category.slug", read_only=True)
+    Identity fields are kept by staff and the identifiers by the server, so nothing
+    here can be changed by the member.
+    """
+
+    category = serializers.CharField(source="category.code", read_only=True)
     category_name = serializers.CharField(source="category.name", read_only=True)
+    status_name = serializers.CharField(source="status.name", read_only=True)
+    is_active_member = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = Member
+        fields = [
+            "member_number",
+            "digital_id",
+            "first_name",
+            "last_name",
+            "email",
+            "phone",
+            "category",
+            "category_name",
+            "status",
+            "status_name",
+            "is_active_member",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class MemberListSerializer(ContactVisibilitySerializerMixin, serializers.ModelSerializer):
+    """A member in the staff register (ILMDAS-32, ILMDAS-36).
+
+    Contact details use the same centralized rules as every other endpoint:
+    librarians and administrators see full values, while other staff roles see
+    masked values. Names stay visible so the register remains usable; the member's
+    account supplies ownership for the resolver.
+    """
+
+    category = serializers.CharField(source="category.code", read_only=True)
+    category_name = serializers.CharField(source="category.name", read_only=True)
+    status_name = serializers.CharField(source="status.name", read_only=True)
+    is_active_member = serializers.BooleanField(read_only=True)
     user = serializers.PrimaryKeyRelatedField(read_only=True)
-    email = serializers.SerializerMethodField()
-    phone = serializers.SerializerMethodField()
+    contact_fields = ("email", "phone")
 
     class Meta:
         model = Member
@@ -233,13 +366,12 @@ class MemberListSerializer(serializers.ModelSerializer):
             "category",
             "category_name",
             "status",
+            "status_name",
+            "is_active_member",
             "user",
             "created_at",
         ]
         read_only_fields = fields
 
-    def get_email(self, obj: Member) -> str:
-        return mask_email(obj.email)
-
-    def get_phone(self, obj: Member) -> str:
-        return mask_phone(obj.phone)
+    def contact_owner(self, obj: Member):
+        return obj.user

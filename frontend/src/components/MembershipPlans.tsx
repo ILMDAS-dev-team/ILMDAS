@@ -94,26 +94,88 @@ function OpenRequestPanel({
   )
 }
 
+/** What a current member can do about renewing (ILMDAS-547). */
+function RenewalNote({ membership }: { membership: MyMembership }) {
+  const { subscription, upcoming_subscription: upcoming, renewal } = membership
+  if (!subscription) return null
+  if (upcoming) {
+    return (
+      <p>
+        You have renewed: your <strong>{upcoming.plan.name}</strong> plan starts on{" "}
+        {formatDate(upcoming.starts_at)}.
+      </p>
+    )
+  }
+  if (renewal.can_renew) {
+    return (
+      <p>
+        You can renew now. Your new period starts on {formatDate(subscription.ends_at)}, when this
+        one ends.
+      </p>
+    )
+  }
+  return renewal.opens_at ? <p>You can renew from {formatDate(renewal.opens_at)}.</p> : null
+}
+
 function MyMembershipPanel({
   membership,
   onChanged,
+  onRequest,
+  requesting,
 }: {
   membership: MyMembership
   onChanged: () => Promise<void>
+  onRequest: (plan: Plan) => Promise<void>
+  requesting: string | null
 }) {
   const open = membership.requests.find(isOpenRequest)
   const latest = membership.requests[0]
+  const { last_plan: lastPlan, last_ended_at: lastEndedAt } = membership.renewal
 
   return (
     <section aria-labelledby="my-membership-heading">
       <h2 id="my-membership-heading">My membership</h2>
-      {membership.subscription ? (
+      {membership.subscription && membership.member?.is_active_member === false ? (
         <p>
-          You are a member on the <strong>{membership.subscription.plan.name}</strong> plan until{" "}
-          {formatDate(membership.subscription.ends_at)}.
+          Your membership on the <strong>{membership.subscription.plan.name}</strong> plan is{" "}
+          {membership.member.status_name.toLowerCase()}, so member services are not available.
+          Please contact the library.
         </p>
+      ) : membership.subscription ? (
+        <>
+          <p>
+            You are a member on the <strong>{membership.subscription.plan.name}</strong> plan until{" "}
+            {formatDate(membership.subscription.ends_at)}.
+          </p>
+          {open ? (
+            <OpenRequestPanel request={open} onChanged={onChanged} />
+          ) : (
+            <RenewalNote membership={membership} />
+          )}
+        </>
       ) : open ? (
         <OpenRequestPanel request={open} onChanged={onChanged} />
+      ) : lastEndedAt ? (
+        <div>
+          {latest?.status === "rejected" ? (
+            <p>Your last request was not approved: {latest.rejection_reason}</p>
+          ) : null}
+          <p>
+            Your membership ended on {formatDate(lastEndedAt)}. Free books stay open to you.
+            {lastPlan ? " Renew your plan, or choose a free plan below." : " Choose a plan below."}
+          </p>
+          {lastPlan ? (
+            <button
+              type="button"
+              className="button button--dark"
+              onClick={() => void onRequest(lastPlan)}
+              disabled={!membership.renewal.can_renew || requesting !== null}
+              aria-busy={requesting === lastPlan.slug}
+            >
+              {requesting === lastPlan.slug ? "Requesting…" : `Renew ${lastPlan.name}`}
+            </button>
+          ) : null}
+        </div>
       ) : latest?.status === "rejected" ? (
         <p>
           Your last request was not approved: {latest.rejection_reason} You can request a plan again
@@ -170,16 +232,35 @@ export function MembershipPlans() {
     }
   }
 
-  const busy =
-    membership !== null &&
-    (membership.subscription !== null || membership.requests.some(isOpenRequest))
+  // The server says when a plan can be requested: a guest, a member whose plan ended,
+  // or a current member in their renewal window, with no request in progress.
+  const busy = membership !== null && !membership.renewal.can_renew
+  const lastPlanSlug = membership?.renewal.last_plan?.slug
+  // The plan they had first, then free plans, then the rest (ILMDAS-547).
+  const orderedPlans =
+    plans === null
+      ? null
+      : [...plans].sort(
+          (a, b) =>
+            Number(b.slug === lastPlanSlug) - Number(a.slug === lastPlanSlug) ||
+            Number(b.is_free) - Number(a.is_free)
+        )
+
+  function buttonLabel(plan: Plan): string {
+    if (requesting === plan.slug) return "Requesting…"
+    if (plan.slug === lastPlanSlug) return "Renew this plan"
+    if (plan.is_free) return plan.requires_documents ? "Request free plan" : "Start free plan"
+    return "Request this plan"
+  }
 
   return (
     <section className="simple-page">
       <h1>Membership</h1>
       <p>
-        Members can borrow items and use member-only services. Choose a plan, pay at the library,
-        and staff will activate your membership.
+        Free books are open to everyone. Members also read the members-only books in their
+        plan&apos;s subjects, borrow items and use member-only services. Free plans without
+        documents start at once; for other plans, pay at the library (if there is a fee) and staff
+        will activate your membership.
       </p>
 
       {error ? <p role="alert">{error}</p> : null}
@@ -192,22 +273,31 @@ export function MembershipPlans() {
       ) : null}
 
       {user && membership ? (
-        <MyMembershipPanel membership={membership} onChanged={loadMembership} />
+        <MyMembershipPanel
+          membership={membership}
+          onChanged={loadMembership}
+          onRequest={onRequest}
+          requesting={requesting}
+        />
       ) : null}
 
       <h2>Plans</h2>
       {plans === null && !error ? <p>Loading plans…</p> : null}
       {plans !== null && plans.length === 0 ? <p>No membership plans are available yet.</p> : null}
-      {plans !== null && plans.length > 0 ? (
+      {orderedPlans !== null && orderedPlans.length > 0 ? (
         <ul className="card-grid card-grid--three" aria-label="Membership plans">
-          {plans.map((plan) => (
+          {orderedPlans.map((plan) => (
             <li key={plan.id} className="content-card">
               <h3>{plan.name}</h3>
               <p>
-                <strong>{plan.price_display}</strong> for {durationLabel(plan.duration_months)}
+                <strong>{plan.is_free ? "Free" : plan.price_display}</strong> for{" "}
+                {durationLabel(plan.duration_months)}
               </p>
               {plan.description ? <p>{plan.description}</p> : null}
               <ul>
+                {plan.covered_subject_labels.length > 0 ? (
+                  <li>Members-only books in: {plan.covered_subject_labels.join(", ")}</li>
+                ) : null}
                 <li>Borrow up to {plan.loan_limit} items at a time</li>
                 {plan.restricted_archive_access ? (
                   <li>Access to restricted archive items</li>
@@ -223,7 +313,7 @@ export function MembershipPlans() {
                   disabled={busy || requesting !== null}
                   aria-busy={requesting === plan.slug}
                 >
-                  {requesting === plan.slug ? "Requesting…" : "Request this plan"}
+                  {buttonLabel(plan)}
                 </button>
               ) : (
                 <Link className="button button--dark" href="/login?next=/membership">

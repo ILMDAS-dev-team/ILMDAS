@@ -9,6 +9,9 @@ export type Plan = {
   id: number
   name: string
   slug: string
+  /** Member category code (ILMDAS-33). */
+  category: string
+  category_name: string
   description: string
   price: string
   currency: "ETB" | "USD"
@@ -18,9 +21,16 @@ export type Plan = {
   restricted_archive_access: boolean
   benefits: string
   requires_documents: boolean
+  /** Book subjects (catalogue categories) whose members-only books the plan opens (ILMDAS-547). */
+  covered_subjects: string[]
+  covered_subject_labels: string[]
+  /** A free plan starts at once, without payment or staff approval (unless it needs documents). */
+  is_free: boolean
 }
 
 export type ManagedPlan = Plan & {
+  /** False when the plan's category is retired: guests no longer see the plan. */
+  category_is_active: boolean
   is_active: boolean
   sort_order: number
   created_at: string
@@ -32,6 +42,7 @@ export type PlanInput = Partial<
     ManagedPlan,
     | "name"
     | "slug"
+    | "category"
     | "description"
     | "price"
     | "currency"
@@ -40,6 +51,7 @@ export type PlanInput = Partial<
     | "restricted_archive_access"
     | "benefits"
     | "requires_documents"
+    | "covered_subjects"
     | "is_active"
     | "sort_order"
   >
@@ -102,7 +114,32 @@ export type Subscription = {
 export type MyMembership = {
   isMember: boolean
   subscription: Subscription | null
+  /** Set once a subscription has been approved (ILMDAS-32); kept after expiry. */
+  member: {
+    member_number: string
+    digital_id: string
+    /** Member status code (ILMDAS-33). */
+    status: string
+    status_name: string
+    /** False when the status doesn't count as active, e.g. suspended (ILMDAS-33). */
+    is_active_member: boolean
+  } | null
   requests: MembershipRequest[]
+  /** A renewal that starts when the current period ends (ILMDAS-547). */
+  upcoming_subscription: Subscription | null
+  renewal: Renewal
+}
+
+/** Whether the account can subscribe again, and which plan to offer first (ILMDAS-547). */
+export type Renewal = {
+  /** True when a plan can be requested now. */
+  can_renew: boolean
+  /** For a current member: when renewal opens (the last days of the period). */
+  opens_at: string | null
+  /** The most recent subscription's plan, if it is still on offer. */
+  last_plan: Plan | null
+  /** When the last plan ended, if there is no current subscription. */
+  last_ended_at: string | null
 }
 
 export function isOpenRequest(request: MembershipRequest): boolean {

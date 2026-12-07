@@ -107,10 +107,7 @@ test("shows the signed-in user with an account menu instead of sign in", () => {
   fireEvent.click(toggle)
   expect(toggle).toHaveAttribute("aria-expanded", "true")
   expect(screen.getByText("abebe@example.org")).toBeInTheDocument()
-  expect(screen.getByRole("menuitem", { name: "My profile" })).toHaveAttribute(
-    "href",
-    "/membership"
-  )
+  expect(screen.getByRole("menuitem", { name: "My profile" })).toHaveAttribute("href", "/account")
   expect(screen.getByRole("menuitem", { name: "Sign out" })).toHaveAttribute("href", "/logout")
   expect(screen.queryByRole("menuitem", { name: "Staff portal" })).toBeNull()
 

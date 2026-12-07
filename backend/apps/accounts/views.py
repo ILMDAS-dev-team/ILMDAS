@@ -3,12 +3,23 @@
 from __future__ import annotations
 
 import logging
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
-from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.conf import settings
+from django.contrib.auth import (
+    authenticate,
+    get_user_model,
+    login,
+    logout,
+    update_session_auth_hash,
+)
+from django.contrib.sessions.models import Session
 from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.http import Http404
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
@@ -22,6 +33,13 @@ from rest_framework.views import APIView
 from apps.accounts.constants import ROLE_MEMBER, ROLE_SYSTEM_ADMINISTRATOR
 from apps.accounts.emails import send_email_verification, send_staff_invite
 from apps.accounts.models import Role, UserAccountStatus, UserRole
+from apps.accounts.password_reset import (
+    complete_password_reset,
+    invalidate_password_reset_tokens,
+    issue_password_reset_token,
+    queue_password_reset_email,
+    send_password_reset_email,
+)
 from apps.accounts.permissions import HasRole
 from apps.accounts.serializers import (
     DUPLICATE_ACCOUNT_MESSAGE,
@@ -30,6 +48,9 @@ from apps.accounts.serializers import (
     AssignRoleSerializer,
     LoginSerializer,
     MemberDetailSerializer,
+    PasswordChangeSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
     RegistrationSerializer,
     ResendVerificationSerializer,
     RoleSerializer,
@@ -45,8 +66,15 @@ from apps.accounts.tokens import (
 )
 from apps.audit.models import AuditOutcome, record_audit_event
 from apps.core.exceptions import Conflict, InvalidCredentials, ServiceUnavailable
+from apps.notifications.models import NotificationStatus
 
-from .throttling import LoginRateThrottle, RegistrationRateThrottle
+from .throttling import (
+    LoginRateThrottle,
+    PasswordChangeRateThrottle,
+    PasswordResetConfirmRateThrottle,
+    PasswordResetRateThrottle,
+    RegistrationRateThrottle,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -91,23 +119,36 @@ class CurrentUserRolesView(APIView):
 
 
 class MemberListView(APIView):
-    """Member directory (ILMDAS-36).
+    """Active member directory (ILMDAS-36).
 
-    Any authenticated caller may list members. Contact fields are shown in full
-    only to authorized staff (librarian, administrator); every other caller sees
-    masked values. The list never includes contact fields for public callers,
-    because the endpoint requires authentication.
+    Any authenticated caller may list active members and narrow the list with
+    ``?search=`` on name, username or email. Contact fields are shown in full only
+    to authorized staff (librarian, administrator); every other caller sees masked
+    values. The endpoint requires authentication, so contact fields are never part
+    of an anonymous response. Pending, suspended, inactive and deactivated accounts
+    stay out of the directory until they are active again.
     """
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
         members = (
-            User.objects.filter(user_roles__role__code=ROLE_MEMBER)
+            User.objects.filter(
+                user_roles__role__code=ROLE_MEMBER,
+                status=UserAccountStatus.ACTIVE,
+            )
             .distinct()
             .prefetch_related("user_roles__role")
             .order_by("username")
         )
+        search = request.query_params.get("search", "").strip()
+        if search:
+            members = members.filter(
+                Q(username__icontains=search)
+                | Q(email__icontains=search)
+                | Q(first_name__icontains=search)
+                | Q(last_name__icontains=search)
+            )
         serializer = UserSummarySerializer(members, many=True, context={"request": request})
         return Response(serializer.data)
 
@@ -115,16 +156,21 @@ class MemberListView(APIView):
 class MemberDetailView(APIView):
     """A member's profile (ILMDAS-36).
 
-    The member sees their own full contact details, authorized staff see full
-    details, and every other authenticated caller sees masked values. Ownership is
-    taken from the authenticated account, so changing the id in the URL cannot
-    reveal another member's full contact information.
+    Only member accounts are addressable, so staff and administrator accounts can't
+    be discovered or read through this endpoint. The member sees their own full
+    contact details, authorized staff see full details, and every other
+    authenticated caller sees masked values. Ownership is taken from the
+    authenticated account, so changing the id in the URL cannot reveal another
+    member's full contact information.
     """
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request, user_id: int):
-        member = get_object_or_404(User, pk=user_id)
+        member = get_object_or_404(
+            User.objects.filter(user_roles__role__code=ROLE_MEMBER).distinct(),
+            pk=user_id,
+        )
         serializer = MemberDetailSerializer(member, context={"request": request})
         return Response(serializer.data)
 
@@ -184,6 +230,13 @@ class UserRoleRemoveView(APIView):
         target_user = get_object_or_404(User, pk=user_id)
         role = get_object_or_404(Role, code=role_code)
         assignment = UserRole.objects.filter(user=target_user, role=role)
+
+        # The member role comes only from an approved subscription and ends with it
+        # (expire_memberships), so it is never removed by hand (ILMDAS-32).
+        if role.code == ROLE_MEMBER and assignment.exists():
+            raise Conflict(
+                "This member role comes from a subscription and ends when the subscription expires."
+            )
 
         if assignment.exists():
             # SRS: every active account holds one or more roles.
@@ -317,6 +370,126 @@ class SessionView(APIView):
         data = UserProfileSerializer(request.user, context={"request": request}).data
         data["authenticated"] = True
         return Response(data)
+
+
+DISABLING_ACTIONS = {"suspend", "deactivate"}
+STATUS_ACTION_RESULT = {
+    "activate": UserAccountStatus.ACTIVE,
+    "suspend": UserAccountStatus.SUSPENDED,
+    "deactivate": UserAccountStatus.DEACTIVATED,
+}
+STATUS_PAST_TENSE = {
+    "activate": "activated",
+    "suspend": "suspended",
+    "deactivate": "deactivated",
+}
+# A pending account must finish registration (email verification or invite acceptance),
+# so activation starts from a disabled state only.
+ACTIVATABLE_STATUSES = {
+    UserAccountStatus.INACTIVE,
+    UserAccountStatus.SUSPENDED,
+    UserAccountStatus.DEACTIVATED,
+}
+
+
+def _revoke_user_sessions(user_id: int) -> None:
+    """Delete the user's active database sessions after the status change commits.
+
+    Session payloads are encoded, so rows cannot be filtered by user in SQL. Running
+    this after commit keeps the locked user and admin rows from being held during the
+    scan.
+    """
+    target_id = str(user_id)
+    keys_to_delete = [
+        session.session_key
+        for session in Session.objects.filter(expire_date__gte=timezone.now()).iterator(
+            chunk_size=2000
+        )
+        if session.get_decoded().get("_auth_user_id") == target_id
+    ]
+    if keys_to_delete:
+        Session.objects.filter(session_key__in=keys_to_delete).delete()
+
+
+class UserStatusChangeView(APIView):
+    """Change a user's account status (activate, suspend, deactivate)."""
+
+    permission_classes = [IsAuthenticated, HasRole]
+    required_role = ROLE_SYSTEM_ADMINISTRATOR
+
+    def post(self, request, user_id):
+        action = request.data.get("action")
+        if not isinstance(action, str) or action not in STATUS_ACTION_RESULT:
+            return Response({"detail": "Invalid action."}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            # Lock the target first. Admin rows are locked only when this action could
+            # remove the last active administrator, so ordinary changes do not wait on
+            # unrelated admin updates.
+            target_user = User.objects.select_for_update().filter(pk=user_id).first()
+            if target_user is None:
+                raise Http404("No User matches the given query.")
+
+            previous_status = target_user.status
+            desired_status = STATUS_ACTION_RESULT[action]
+
+            if action == "activate" and previous_status not in ACTIVATABLE_STATUSES:
+                raise Conflict("Only a suspended or deactivated account can be activated.")
+            if previous_status == desired_status:
+                raise Conflict(f"User is already {STATUS_PAST_TENSE[action]}.")
+
+            if (
+                action in DISABLING_ACTIONS
+                and target_user.is_administrator
+                and target_user.is_active
+            ):
+                # Lock the remaining active admins in pk order before counting, so two
+                # admins cannot disable each other at once and leave none.
+                other_admin_ids = (
+                    User.objects.filter(is_active=True)
+                    .filter(
+                        Q(is_superuser=True) | Q(user_roles__role__code=ROLE_SYSTEM_ADMINISTRATOR)
+                    )
+                    .exclude(pk=target_user.pk)
+                    .values("pk")
+                )
+                other_active_admins = list(
+                    User.objects.select_for_update().filter(pk__in=other_admin_ids).order_by("pk")
+                )
+                if not other_active_admins:
+                    raise Conflict("At least one active system administrator must remain.")
+
+            if action == "activate":
+                target_user.activate()
+            elif action == "suspend":
+                target_user.suspend()
+            else:
+                target_user.deactivate()
+
+            if action in DISABLING_ACTIONS:
+                user_pk = target_user.pk
+                transaction.on_commit(lambda: _revoke_user_sessions(user_pk))
+
+            record_audit_event(
+                action=f"account.{action}",
+                actor=request.user,
+                object_type="user",
+                object_id=str(target_user.id),
+                details={
+                    "target_user": target_user.username,
+                    "previous_status": previous_status,
+                    "status": target_user.status,
+                },
+                request=request,
+            )
+
+        return Response(
+            {
+                "detail": f"User {STATUS_PAST_TENSE[action]} successfully.",
+                "status": target_user.status,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 # Registration Views (ILMDAS-551, ILMDAS-552)
@@ -599,3 +772,179 @@ class ResendVerificationView(AnonymousCsrfMixin, APIView):
         return Response(
             {"detail": "If a pending account uses this email, a new link has been sent."}
         )
+
+
+GENERIC_RESET_RESPONSE = "If an account exists for that address, a reset link has been sent."
+INVALID_RESET_LINK = "This reset link is invalid or has expired. Request a new one."
+
+
+def _password_reset_response(*, account_exists: bool, delivery: str | None = None) -> Response:
+    """Keep the response enumeration-safe unless development explicitly opts in."""
+    payload: dict[str, object] = {"detail": GENERIC_RESET_RESPONSE}
+    if settings.PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS:
+        payload["account_exists"] = account_exists
+        if delivery is not None:
+            payload["delivery"] = delivery
+    return Response(payload)
+
+
+# Password reset views (ILMDAS-30 / FR-SEC-002, FR-SEC-004)
+
+
+class PasswordResetRequestView(APIView):
+    """Start a reset; development may optionally reveal whether an active account exists."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [PasswordResetRateThrottle]
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        # DRF skips CSRF for anonymous requests; enforce it for this public POST too.
+        SessionAuthentication().enforce_csrf(request)
+
+    def post(self, request):
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"].strip()
+
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        if user is None or not user.email:
+            record_audit_event(
+                action="auth.password_reset.requested",
+                actor=email,
+                object_type="user",
+                object_id=email,
+                details={"account_found": False},
+                request=request,
+                outcome=AuditOutcome.FAILURE,
+            )
+            return _password_reset_response(account_exists=False)
+
+        background = getattr(settings, "NOTIFICATION_EMAIL_BACKGROUND", False)
+        if background:
+            # Issue the token and send in the worker so the known-address path does
+            # the same request-time work as the unknown-address path (ILMDAS-30).
+            queue_password_reset_email(user)
+            record_audit_event(
+                action="auth.password_reset.requested",
+                actor=user,
+                object_type="user",
+                object_id=str(user.id),
+                details={"account_found": True, "delivery": "queued"},
+                request=request,
+                outcome=AuditOutcome.SUCCESS,
+            )
+            return _password_reset_response(account_exists=True, delivery="queued")
+
+        _token, raw_token = issue_password_reset_token(user)
+        message = send_password_reset_email(user, raw_token)
+        if message.status != NotificationStatus.SENT:
+            # Nothing reached the user, so the link must not stay redeemable.
+            invalidate_password_reset_tokens(user)
+
+        delivered = message.status in (NotificationStatus.SENT, NotificationStatus.PENDING)
+        record_audit_event(
+            action="auth.password_reset.requested",
+            actor=user,
+            object_type="user",
+            object_id=str(user.id),
+            details={"account_found": True, "delivery": message.status},
+            request=request,
+            outcome=(AuditOutcome.SUCCESS if delivered else AuditOutcome.FAILURE),
+        )
+        return _password_reset_response(
+            account_exists=True,
+            delivery=message.status.value,
+        )
+
+
+class PasswordResetConfirmView(APIView):
+    """Redeem a one-time token and store the new password."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [PasswordResetConfirmRateThrottle]
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        SessionAuthentication().enforce_csrf(request)
+
+    def post(self, request):
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        if not serializer.is_valid():
+            if "token" in serializer.errors or "uid" in serializer.errors:
+                record_audit_event(
+                    action="auth.password_reset.failed",
+                    object_type="password_reset",
+                    details={"reason": "invalid_or_expired_token"},
+                    request=request,
+                    outcome=AuditOutcome.FAILURE,
+                )
+            raise ValidationError(serializer.errors)
+
+        reset_token = serializer.validated_data["reset_token"]
+        user = complete_password_reset(
+            reset_token.pk,
+            serializer.validated_data["new_password"],
+        )
+        if user is None:
+            record_audit_event(
+                action="auth.password_reset.failed",
+                object_type="password_reset",
+                details={"reason": "invalid_or_expired_token"},
+                request=request,
+                outcome=AuditOutcome.FAILURE,
+            )
+            raise ValidationError({"token": [INVALID_RESET_LINK]})
+
+        record_audit_event(
+            action="auth.password_reset.completed",
+            actor=user,
+            object_type="user",
+            object_id=str(user.id),
+            details={"via": "reset_link"},
+            request=request,
+        )
+        return Response({"detail": "Your password has been reset. Sign in with your new password."})
+
+
+class PasswordChangeView(APIView):
+    """Change a known password after checking the current one."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [PasswordChangeRateThrottle]
+
+    def post(self, request):
+        serializer = PasswordChangeSerializer(data=request.data, context={"request": request})
+        if not serializer.is_valid():
+            if "current_password" in serializer.errors:
+                record_audit_event(
+                    action="auth.password_change.failed",
+                    actor=request.user,
+                    object_type="user",
+                    object_id=str(request.user.id),
+                    details={"reason": "current_password_mismatch"},
+                    request=request,
+                    outcome=AuditOutcome.FAILURE,
+                )
+            raise ValidationError(serializer.errors)
+
+        user = request.user
+        with transaction.atomic():
+            user.set_password(serializer.validated_data["new_password"])
+            user.save(update_fields=["password", "updated_at"])
+            invalidate_password_reset_tokens(user)
+
+        # Keep this session signed in; other sessions are not silently trusted.
+        # Session hash update is best-effort: if it fails, the user simply needs
+        # to sign in again on this device.
+        with suppress(Exception):
+            update_session_auth_hash(request, user)
+        record_audit_event(
+            action="auth.password_changed",
+            actor=user,
+            object_type="user",
+            object_id=str(user.id),
+            details={"via": "profile"},
+            request=request,
+        )
+        return Response({"detail": "Your password has been changed."})

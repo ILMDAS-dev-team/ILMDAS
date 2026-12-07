@@ -112,6 +112,123 @@ The staff IIIF page is http://localhost:3010/staff/status. With an empty
 `frontend/.env` is optional. Set `NEXT_PUBLIC_API_URL=http://localhost:8010` if the
 API is not on that address. The client sends `X-Correlation-ID` on every request.
 
+Password-reset delivery has two supported modes. Choose one.
+
+### Option 1: Mailpit (local development)
+
+The compose stack runs Mailpit and captures every message locally. No credentials
+or internet access are needed. Start the stack and open http://localhost:8025 to
+read the captured messages.
+
+Compose defaults:
+
+```dotenv
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+EMAIL_HOST=mailpit
+EMAIL_PORT=1025
+EMAIL_USE_TLS=false
+EMAIL_USE_SSL=false
+DEFAULT_FROM_EMAIL=noreply@ilmdas.local
+```
+
+Mailpit does not deliver mail, so use it to inspect the reset link and message
+content. Remove any old Gmail SMTP overrides from your local `.env`; the compose
+defaults now point at Mailpit. Do not point a phone or another device at
+`localhost:3010` unless the frontend is reachable from that device.
+
+### Option 2: Brevo transactional API (staging and production)
+
+ILMDAS sends through `django-anymail` over Brevo's HTTPS API, so it works on
+networks that block SMTP ports. Brevo is a configuration change rather than a code
+change. Brevo also provides SMS, but Anymail covers email only; SMS still needs its
+own integration.
+
+```dotenv
+NOTIFICATION_EMAIL_PROVIDER=apps.notifications.providers.EmailBackendProvider
+EMAIL_BACKEND=anymail.backends.brevo.EmailBackend
+BREVO_API_KEY=your-brevo-api-key
+DEFAULT_FROM_EMAIL=no-reply@your-verified-domain.example
+```
+
+`DEFAULT_FROM_EMAIL` must use a domain or address you control and have verified in
+Brevo. `noreply@ilmdas.local` is only for Mailpit and must not be used in staging or
+production.
+
+Before going live:
+
+1. Verify the sending domain in Brevo and publish SPF, DKIM, and DMARC records.
+2. Confirm Brevo delivers to Ethiopian addresses and check SMS sender-ID rules
+   separately if SMS is added.
+3. Review the data-processing terms: member names, contacts, and loan details leave
+   the system.
+4. Estimate monthly volume from loans, due-date reminders, and overdue notices
+   before choosing a plan.
+5. Have an IQQO subject-matter expert review the Afaan Oromoo and Amharic reset
+   copy. The tests prove every string exists; they do not prove the wording is
+   correct.
+
+Then restart the backend:
+
+```powershell
+docker compose -f docker-compose.dev.yml up -d --force-recreate backend
+```
+
+Send a delivery test before relying on reset email:
+
+```powershell
+docker compose -f docker-compose.dev.yml exec backend python manage.py send_test_email --to you@example.org
+```
+
+With Mailpit, the command records `sent` and the message appears at
+http://localhost:8025. With Brevo, the command succeeds only when the provider
+reports `sent`. It prints only the delivery record id, not the recipient address.
+Each run sends one message and records one delivery attempt, so it is not
+idempotent. Real Brevo delivery is proven only by sending from staging and
+checking the inbox and Brevo dashboard.
+
+Delivery-status webhooks are not implemented. If they are added later, verify
+Brevo's webhook signature before any state change, and keep the payload out of logs.
+
+### Reset links
+
+`FRONTEND_BASE_URL` is the address written into the email link. Keep
+`http://localhost:3010` only when you open the link on the same machine. If you open
+the email on a phone, use a LAN or deployed URL that the phone can reach.
+
+The raw token appears only in that link and in memory. It is stored as a SHA-256
+digest and is never written to logs or notification records. Notification failures
+log only the template, record id, and failure class.
+
+The reset page removes the token from the address bar after it loads and serves
+`Referrer-Policy: no-referrer`, so the link is not sent to third-party sites.
+
+Production sends reset email in a worker thread, so a known address does not take
+measurably longer than an unknown one. Local development and tests stay synchronous
+for predictable output.
+
+### Account-existence disclosure
+
+`PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS` is `false` in `.env.example`, in Compose, and
+in base settings. Only the development settings module reads the variable, so
+production and test cannot enable it even when it is set. It enables account
+enumeration, so turn it on only in a local `.env` while testing the reset form:
+
+```dotenv
+PASSWORD_RESET_REVEAL_ACCOUNT_EXISTS=true
+```
+
+The API then returns `account_exists` and `delivery`, and the form shows whether
+the address matched an active account and whether email delivery succeeded.
+
+### Notification coverage
+
+FR-CIR-011 requires both email and SMS due-date reminders. Email delivery is
+implemented; SMS is not. Anymail does not cover Brevo SMS, so SMS needs its own work
+item, including an Ethiopian sender-ID and delivery check before it can be planned.
+
+WhatsApp delivery is not enabled. It requires a WhatsApp Business / Twilio/Meta API
+account, a verified sender, and a phone number stored on the user.
+
 ## Daily routine
 
 1. `docker compose -f docker-compose.dev.yml up -d --build` (or `make up`)

@@ -43,7 +43,8 @@ ilmdas/
 │   ├── ILMDAS_Team_CI-CD.md
 │   ├── ILMDAS_Setup_Verification_Guide.md
 │   ├── ILMDAS_Tech_Lead_Env_Setup.md
-│   └── ILMDAS_Public_Homepage.md
+│   ├── ILMDAS_Public_Homepage.md
+│   └── ILMDAS_SRS_Status.md
 ├── .github/workflows/ci-cd.yml
 ├── codecov.yml
 ├── CONTRIBUTING.md
@@ -93,6 +94,14 @@ curl http://localhost:8010/api/v1/health/
 
 A reachable database, search node, and bucket return `"status": "ok"`. A stopped service returns HTTP 503 and `"status": "failed"`.
 
+The catalogue search index is derived from PostgreSQL. In local and other non-production environments, rebuild it from the approved rows:
+
+```powershell
+docker compose -f docker-compose.dev.yml exec backend python manage.py rebuild_catalogue_index
+```
+
+Rebuilds and index deletion are disabled when `ILMDAS_ENVIRONMENT=production`; use the approved production runbook instead. Approved records are still indexed individually as they are created, edited or published.
+
 ### 3. Install and run the web app
 
 In a second terminal:
@@ -136,6 +145,7 @@ Continuous integration runs lint plus unit/coverage gates (backend coverage 80%,
 | [docs/ILMDAS_Setup_Verification_Guide.md](docs/ILMDAS_Setup_Verification_Guide.md) | Tech-lead checklist to prove stack + CI gates |
 | [docs/ILMDAS_Team_CI-CD.md](docs/ILMDAS_Team_CI-CD.md) | Branches, CI jobs, pre-PR commands |
 | [docs/ILMDAS_Tech_Lead_Env_Setup.md](docs/ILMDAS_Tech_Lead_Env_Setup.md) | Deploy stub (no servers/jobs yet) |
+| [docs/ILMDAS_SRS_Status.md](docs/ILMDAS_SRS_Status.md) | Notification requirement status and the SMS backlog item |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | PR target, API error shape, checklist |
 
 ## Backend apps
@@ -144,7 +154,7 @@ Continuous integration runs lint plus unit/coverage gates (backend coverage 80%,
 |---|---|
 | `core` | Health, shared API errors, object references, search index, IIIF client |
 | `accounts` | Package reserved for accounts and roles |
-| `catalogue` | Package reserved for bibliographic records |
+| `catalogue` | Catalogue resource records and the staff catalogue workspace (e-books in focus) |
 | `circulation` | Package reserved for loans and returns |
 | `archive` | Package reserved for digital objects |
 | `publishing` | Package reserved for the journal |

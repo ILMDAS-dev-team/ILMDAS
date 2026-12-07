@@ -33,6 +33,7 @@ from apps.membership.models import (
     MembershipSubscription,
 )
 from apps.membership.permissions import IsMember
+from apps.membership.testing import make_category, make_plan
 
 PDF_BYTES = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF"
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
@@ -71,7 +72,7 @@ def fake_storage(monkeypatch):
 
 @pytest.fixture
 def plan(db):
-    return MembershipPlan.objects.create(
+    return make_plan(
         name="Standard",
         slug="standard",
         price=Decimal("250.00"),
@@ -83,7 +84,7 @@ def plan(db):
 
 @pytest.fixture
 def documented_plan(db):
-    return MembershipPlan.objects.create(
+    return make_plan(
         name="Researcher",
         slug="researcher",
         price=Decimal("1250.00"),
@@ -158,6 +159,7 @@ def test_manager_creates_edits_and_retires_a_plan(api_client):
         {
             "name": "Student",
             "slug": "student",
+            "category": make_category("student").code,
             "price": "100.00",
             "currency": "ETB",
             "duration_months": 12,
@@ -198,6 +200,7 @@ def test_plan_values_are_validated(api_client, payload):
         {
             "name": "Bad",
             "slug": "bad",
+            "category": make_category("general").code,
             "price": "10.00",
             "currency": "ETB",
             "duration_months": 1,
@@ -222,10 +225,8 @@ def test_only_managers_and_administrators_manage_plans(api_client, roles):
 
 @pytest.mark.django_db
 def test_public_plan_list_shows_active_plans_with_formatted_prices(api_client, plan):
-    MembershipPlan.objects.create(
-        name="Old", slug="old", price=Decimal("5"), duration_months=1, is_active=False
-    )
-    MembershipPlan.objects.create(
+    make_plan(name="Old", slug="old", price=Decimal("5"), duration_months=1, is_active=False)
+    make_plan(
         name="Global", slug="global", price=Decimal("1500"), currency="USD", duration_months=12
     )
     response = api_client.get("/api/v1/membership/plans/")
@@ -387,12 +388,15 @@ def test_paid_request_is_approved_and_the_guest_becomes_a_member(
         "membership.payment_recorded",
         "membership.approved",
         "role.assigned",
+        "member.registered",
     ]
 
     api_client.force_authenticate(guest)
     mine = api_client.get("/api/v1/membership/me/")
     assert mine.data["isMember"] is True
     assert mine.data["subscription"]["plan"]["slug"] == "standard"
+    assert mine.data["member"]["member_number"].startswith("MBR-")
+    assert mine.data["member"]["digital_id"].startswith("DIG-")
 
 
 @pytest.mark.django_db
@@ -626,7 +630,7 @@ class _MemberOnlyView(APIView):
 
 
 @pytest.mark.django_db
-def test_guests_are_denied_member_only_endpoints():
+def test_guests_are_denied_member_only_endpoints(api_client, guest, librarian, plan):
     factory = APIRequestFactory()
     view = _MemberOnlyView.as_view()
 
@@ -634,8 +638,15 @@ def test_guests_are_denied_member_only_endpoints():
     force_authenticate(guest_request, user=make_user("g"))
     assert view(guest_request).status_code == 403
 
+    # A member role without a subscription does not open member-only endpoints.
+    stray_request = factory.get("/member-only/")
+    force_authenticate(stray_request, user=make_user("stray", ROLE_MEMBER))
+    assert view(stray_request).status_code == 403
+
+    request_id = _paid_request(api_client, guest, librarian, plan)
+    api_client.post(f"/api/v1/membership/manage/requests/{request_id}/approve/")
     member_request = factory.get("/member-only/")
-    force_authenticate(member_request, user=make_user("m", ROLE_MEMBER))
+    force_authenticate(member_request, user=guest)
     assert view(member_request).status_code == 200
 
     anonymous_request = factory.get("/member-only/")
@@ -663,23 +674,6 @@ def test_expired_membership_loses_access_before_the_expiry_job_runs(
     me = api_client.get("/api/v1/membership/me/")
     assert me.data["isMember"] is False
     assert me.data["subscription"] is None
-
-
-@pytest.mark.django_db
-def test_expiry_keeps_a_member_role_assigned_by_hand(api_client, guest, librarian, plan):
-    from apps.accounts.models import Role, UserRole
-
-    UserRole.objects.create(user=guest, role=Role.objects.get(code=ROLE_MEMBER))  # manual
-    request_id = _paid_request(api_client, guest, librarian, plan)
-    api_client.post(f"/api/v1/membership/manage/requests/{request_id}/approve/")
-    subscription = MembershipSubscription.objects.get()
-
-    assert services.expire_memberships(now=subscription.ends_at + timedelta(seconds=1)) == 1
-    assert ROLE_MEMBER in _roles(guest)
-    assert UserRole.objects.get(user=guest, role__code=ROLE_MEMBER).source == "manual"
-    assert guest.is_member is True
-    record = AuditRecord.objects.get(action="membership.expired")
-    assert record.details["member_role_removed"] is False
 
 
 @pytest.mark.django_db
@@ -776,3 +770,34 @@ def test_documents_cannot_be_verified_after_the_decision(
     response = api_client.post(f"/api/v1/membership/manage/documents/{document_id}/verify/")
     assert response.status_code == 409
     assert MembershipDocument.objects.get(pk=document_id).verified_at is None
+
+
+# ---- Separation of duties ----
+
+
+@pytest.mark.django_db
+def test_staff_cannot_approve_their_own_membership_request(api_client, librarian, plan):
+    request_id = _paid_request(api_client, librarian, librarian, plan)
+
+    api_client.force_authenticate(librarian)
+    response = api_client.post(f"/api/v1/membership/manage/requests/{request_id}/approve/")
+
+    assert response.status_code == 403
+    assert MembershipRequest.objects.get(pk=request_id).status == "awaiting_approval"
+    assert not MembershipSubscription.objects.exists()
+    assert ROLE_MEMBER not in _roles(librarian)
+
+
+@pytest.mark.django_db
+def test_another_approver_can_approve_a_staff_members_request(api_client, librarian, plan):
+    request_id = _paid_request(api_client, librarian, librarian, plan)
+    other = make_user("lib2", ROLE_LIBRARIAN)
+
+    api_client.force_authenticate(other)
+    response = api_client.post(f"/api/v1/membership/manage/requests/{request_id}/approve/")
+
+    assert response.status_code == 200
+    # Membership is added; the staff role stays.
+    assert {ROLE_LIBRARIAN, ROLE_MEMBER} <= _roles(librarian)
+    librarian.refresh_from_db()
+    assert librarian.is_member is True

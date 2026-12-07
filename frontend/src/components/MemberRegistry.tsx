@@ -1,100 +1,52 @@
 "use client"
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react"
-import { ApiRequestError, errorFields, errorMessage, type FieldErrors } from "@/lib/apiErrors"
+import { FormEvent, useCallback, useEffect, useState } from "react"
+import { errorFields, errorMessage, type FieldErrors } from "@/lib/apiErrors"
 import {
-  checkDuplicateMember,
-  createMember,
   fetchMember,
   fetchMembers,
-  MEMBER_STATUSES,
-  MEMBER_STATUS_LABELS,
   updateMember,
   type Member,
-  type MemberInput,
-  type MemberStatus,
+  type MemberUpdate,
 } from "@/lib/members"
-import { fetchPlans, type Plan } from "@/lib/membership"
+import { fetchStatuses, type MemberStatusValue } from "@/lib/referenceData"
 
-type Draft = {
-  first_name: string
-  last_name: string
-  email: string
-  phone: string
-  category: string
-  status: MemberStatus
+type Editing = {
+  member: Member
+  draft: MemberUpdate
 }
 
-const EMPTY_DRAFT: Draft = {
-  first_name: "",
-  last_name: "",
-  email: "",
-  phone: "",
-  category: "",
-  status: "active",
-}
-
-const DUPLICATE_MESSAGE =
-  "A member with matching details may already exist. Confirm that this is a different person before saving."
-
-function toDraft(member: Member): Draft {
+function toDraft(member: Member): MemberUpdate {
   return {
     first_name: member.first_name,
     last_name: member.last_name,
     email: member.email,
     phone: member.phone,
-    category: member.category,
     status: member.status,
   }
 }
 
-function toInput(draft: Draft, confirmDuplicate: boolean): MemberInput {
-  return {
-    first_name: draft.first_name.trim(),
-    last_name: draft.last_name.trim(),
-    email: draft.email.trim(),
-    phone: draft.phone.trim(),
-    category: draft.category,
-    status: draft.status,
-    confirm_duplicate: confirmDuplicate,
-  }
-}
-
-function draftErrors(draft: Draft): FieldErrors {
+function draftErrors(draft: MemberUpdate): FieldErrors {
   const errors: FieldErrors = {}
   if (!draft.first_name.trim()) errors.first_name = "Enter a first name."
-  if (!draft.last_name.trim()) errors.last_name = "Enter a last name."
-  if (!draft.category) errors.category = "Choose a category."
   return errors
 }
 
+/**
+ * The staff member register (ILMDAS-32). Members are created by approving a paid
+ * membership request, so this panel lists them and edits a member's profile and
+ * status; it never creates one.
+ */
 export function MemberRegistry() {
   const [members, setMembers] = useState<Member[] | null>(null)
-  const [plans, setPlans] = useState<Plan[] | null>(null)
-  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT)
-  const [editingId, setEditingId] = useState<number | null>(null)
+  // Statuses still in use, for the status select (ILMDAS-33).
+  const [statuses, setStatuses] = useState<MemberStatusValue[]>([])
+  const [editing, setEditing] = useState<Editing | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [error, setError] = useState<string | null>(null)
-  const [duplicate, setDuplicate] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [checkingDuplicate, setCheckingDuplicate] = useState(false)
   const [loadingMember, setLoadingMember] = useState<number | null>(null)
-  const [success, setSuccess] = useState<{ member: Member; updated: boolean } | null>(null)
-
-  // Active plans come from the public list. Members can still be on a plan that was
-  // retired later, so include any category already used by a member in the register.
-  const categoryOptions = useMemo(() => {
-    const options = new Map<string, string>()
-    for (const plan of plans ?? []) {
-      options.set(plan.slug, plan.name)
-    }
-    for (const member of members ?? []) {
-      if (!options.has(member.category)) {
-        options.set(member.category, member.category_name || member.category)
-      }
-    }
-    return Array.from(options, ([slug, name]) => ({ slug, name }))
-  }, [members, plans])
+  const [success, setSuccess] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setError(null)
@@ -107,32 +59,33 @@ export function MemberRegistry() {
 
   useEffect(() => {
     void load()
-    fetchPlans()
-      .then(setPlans)
-      .catch(() => setPlans([]))
   }, [load])
 
-  function set<K extends keyof Draft>(key: K, value: Draft[K]) {
-    setDraft((current) => ({ ...current, [key]: value }))
-    setDuplicate(false)
+  useEffect(() => {
+    fetchStatuses(true)
+      .then(setStatuses)
+      .catch((caught) => setError(errorMessage(caught, "Could not load member statuses.")))
+  }, [])
+
+  function set<K extends keyof MemberUpdate>(key: K, value: MemberUpdate[K]) {
+    setEditing((current) =>
+      current ? { ...current, draft: { ...current.draft, [key]: value } } : current
+    )
   }
 
-  function reset() {
-    setEditingId(null)
-    setDraft(EMPTY_DRAFT)
+  function cancel() {
+    setEditing(null)
     setFieldErrors({})
-    setDuplicate(false)
     setError(null)
   }
 
   async function startEdit(member: Member) {
     setLoadingMember(member.id)
     setError(null)
-    setDuplicate(false)
     try {
+      // The list masks contact details; the detail response has the full values.
       const full = await fetchMember(member.id)
-      setEditingId(member.id)
-      setDraft(toDraft(full))
+      setEditing({ member: full, draft: toDraft(full) })
       setFieldErrors({})
       setSuccess(null)
     } catch (caught) {
@@ -142,72 +95,44 @@ export function MemberRegistry() {
     }
   }
 
-  async function submit(confirmDuplicate: boolean) {
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!editing) return
     setError(null)
-    setFieldErrors({})
-    setDuplicate(false)
 
-    const clientErrors = draftErrors(draft)
+    const clientErrors = draftErrors(editing.draft)
     setFieldErrors(clientErrors)
     if (Object.keys(clientErrors).length > 0) return
 
     setSaving(true)
     try {
-      const input = toInput(draft, confirmDuplicate)
-      const updated = editingId !== null
-      const saved =
-        editingId === null ? await createMember(input) : await updateMember(editingId, input)
-      setSuccess({ member: saved, updated })
-      reset()
+      const { draft } = editing
+      const saved = await updateMember(editing.member.id, {
+        first_name: draft.first_name.trim(),
+        last_name: draft.last_name.trim(),
+        email: draft.email.trim(),
+        phone: draft.phone.trim(),
+        status: draft.status,
+      })
+      setSuccess(`Member ${saved.member_number} updated.`)
+      setEditing(null)
       await load()
     } catch (caught) {
       setFieldErrors(errorFields(caught))
-      if (caught instanceof ApiRequestError && caught.status === 409) {
-        // The duplicate panel already explains the conflict. Repeating the same
-        // backend message in the generic error slot would show it twice.
-        setDuplicate(true)
-      } else {
-        setError(errorMessage(caught, "The member could not be saved."))
-      }
+      setError(errorMessage(caught, "The member could not be saved."))
     } finally {
       setSaving(false)
     }
   }
 
-  async function checkDuplicate() {
-    setError(null)
-    const clientErrors = draftErrors(draft)
-    setFieldErrors(clientErrors)
-    if (Object.keys(clientErrors).length > 0) return
-
-    setCheckingDuplicate(true)
-    try {
-      const result = await checkDuplicateMember({
-        first_name: draft.first_name,
-        last_name: draft.last_name,
-        email: draft.email,
-        phone: draft.phone,
-      })
-      setDuplicate(result.duplicate)
-    } catch (caught) {
-      setError(errorMessage(caught, "Could not check for duplicates."))
-    } finally {
-      setCheckingDuplicate(false)
-    }
-  }
-
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    void submit(false)
-  }
-
   function text(key: "first_name" | "last_name" | "email" | "phone", label: string, type = "text") {
+    if (!editing) return null
     return (
       <label>
         {label}
         <input
           type={type}
-          value={draft[key]}
+          value={editing.draft[key]}
           onChange={(event) => set(key, event.target.value)}
           disabled={saving}
           aria-invalid={fieldErrors[key] ? true : undefined}
@@ -220,14 +145,12 @@ export function MemberRegistry() {
   return (
     <section aria-labelledby="members-heading">
       <h2 id="members-heading">Members</h2>
+      <p>
+        A member record, with its member number and digital ID, is created when a paid membership
+        request is approved in the queue below.
+      </p>
 
-      {success ? (
-        <p role="status">
-          {success.updated ? "Member updated." : "Member registered."} Member number{" "}
-          {success.member.member_number}, digital ID {success.member.digital_id}.
-        </p>
-      ) : null}
-
+      {success ? <p role="status">{success}</p> : null}
       {error ? <p role="alert">{error}</p> : null}
       {members === null && !error ? <p>Loading...</p> : null}
       {members && members.length === 0 && !error ? <p>No members yet.</p> : null}
@@ -252,7 +175,7 @@ export function MemberRegistry() {
                   {member.first_name} {member.last_name}
                 </td>
                 <td>{member.category_name || member.category}</td>
-                <td>{MEMBER_STATUS_LABELS[member.status]}</td>
+                <td>{member.status_name || member.status}</td>
                 <td>{member.email || "—"}</td>
                 <td>{member.phone || "—"}</td>
                 <td>
@@ -270,80 +193,49 @@ export function MemberRegistry() {
         </table>
       ) : null}
 
-      {duplicate ? (
-        <div role="alert">
-          <p>{DUPLICATE_MESSAGE}</p>
-          <button type="button" onClick={() => void submit(true)} disabled={saving}>
-            {editingId === null ? "Register anyway" : "Save anyway"}
-          </button>{" "}
-          <button type="button" onClick={() => setDuplicate(false)} disabled={saving}>
-            Go back
+      {editing ? (
+        <form onSubmit={onSubmit} aria-label="Edit member" noValidate>
+          <h3>Edit {editing.member.member_number}</h3>
+          <p>
+            Category: {editing.member.category_name || editing.member.category}. Digital ID{" "}
+            {editing.member.digital_id}. The category follows the approved plan&apos;s category.
+          </p>
+          {text("first_name", "First name")}
+          {text("last_name", "Last name")}
+          {text("email", "Email", "email")}
+          {text("phone", "Phone", "tel")}
+          <label>
+            Member status
+            <select
+              value={editing.draft.status}
+              onChange={(event) => set("status", event.target.value)}
+              disabled={saving}
+              aria-invalid={fieldErrors.status ? true : undefined}
+            >
+              {statuses.some((value) => value.code === editing.member.status) ? null : (
+                // Not loaded yet, or retired: keep the member's current status as it is.
+                <option value={editing.member.status}>
+                  {editing.member.status_name || editing.member.status}
+                  {statuses.length > 0 ? " (retired)" : ""}
+                </option>
+              )}
+              {statuses.map((value) => (
+                <option key={value.code} value={value.code}>
+                  {value.name}
+                  {value.counts_as_active ? "" : " (not an active member)"}
+                </option>
+              ))}
+            </select>
+            {fieldErrors.status ? <span role="alert">{fieldErrors.status}</span> : null}
+          </label>
+          <button type="submit" disabled={saving} aria-busy={saving}>
+            {saving ? "Saving…" : "Save member"}
           </button>
-        </div>
-      ) : null}
-
-      <form
-        onSubmit={onSubmit}
-        aria-label={editingId === null ? "New member" : "Edit member"}
-        noValidate
-      >
-        <h3>{editingId === null ? "Register a member" : `Edit ${draft.first_name}`}</h3>
-        {text("first_name", "First name")}
-        {text("last_name", "Last name")}
-        {text("email", "Email", "email")}
-        {text("phone", "Phone", "tel")}
-        <label>
-          Category
-          <select
-            value={draft.category}
-            onChange={(event) => set("category", event.target.value)}
-            disabled={saving}
-            aria-invalid={fieldErrors.category ? true : undefined}
-          >
-            <option value="">Choose…</option>
-            {categoryOptions.map((option) => (
-              <option key={option.slug} value={option.slug}>
-                {option.name}
-              </option>
-            ))}
-          </select>
-          {fieldErrors.category ? <span role="alert">{fieldErrors.category}</span> : null}
-        </label>
-        <label>
-          Member status
-          <select
-            value={draft.status}
-            onChange={(event) => set("status", event.target.value as MemberStatus)}
-            disabled={saving}
-          >
-            {MEMBER_STATUSES.map((value) => (
-              <option key={value} value={value}>
-                {MEMBER_STATUS_LABELS[value]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="submit" disabled={saving} aria-busy={saving}>
-          {saving ? "Saving…" : editingId === null ? "Register member" : "Save member"}
-        </button>
-        {editingId !== null ? (
-          <button type="button" onClick={reset} disabled={saving}>
+          <button type="button" onClick={cancel} disabled={saving}>
             Cancel
           </button>
-        ) : null}
-      </form>
-
-      {duplicate ? null : (
-        <p>
-          <button
-            type="button"
-            onClick={() => void checkDuplicate()}
-            disabled={saving || checkingDuplicate}
-          >
-            {checkingDuplicate ? "Checking…" : "Check for a duplicate"}
-          </button>
-        </p>
-      )}
+        </form>
+      ) : null}
     </section>
   )
 }

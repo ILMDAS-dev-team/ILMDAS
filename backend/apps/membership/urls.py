@@ -6,12 +6,14 @@ from rest_framework.routers import SimpleRouter
 from .views import (
     ApproveRequestView,
     DocumentFileView,
-    MemberDuplicateCheckView,
+    MemberCategoryManageViewSet,
     MemberManageViewSet,
     MembershipDocumentUploadView,
     MembershipRequestCreateView,
     MembershipRequestQueueView,
+    MemberStatusManageViewSet,
     MyMembershipView,
+    MyProfileView,
     PlanManageViewSet,
     PublicPlanListView,
     RecordPaymentView,
@@ -22,20 +24,20 @@ from .views import (
 router = SimpleRouter()
 router.register("manage/plans", PlanManageViewSet, basename="membership-plan-manage")
 router.register("manage/members", MemberManageViewSet, basename="membership-member-manage")
+router.register(
+    "manage/categories", MemberCategoryManageViewSet, basename="membership-category-manage"
+)
+router.register("manage/statuses", MemberStatusManageViewSet, basename="membership-status-manage")
 
 urlpatterns = [
     path("plans/", PublicPlanListView.as_view(), name="membership-plans"),
     path("me/", MyMembershipView.as_view(), name="membership-me"),
+    path("me/profile/", MyProfileView.as_view(), name="membership-me-profile"),
     path("requests/", MembershipRequestCreateView.as_view(), name="membership-request-create"),
     path(
         "requests/<int:pk>/documents/",
         MembershipDocumentUploadView.as_view(),
         name="membership-request-documents",
-    ),
-    path(
-        "manage/members/duplicate/",
-        MemberDuplicateCheckView.as_view(),
-        name="membership-member-duplicate",
     ),
     path(
         "manage/requests/",

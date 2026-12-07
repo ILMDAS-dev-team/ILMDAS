@@ -48,9 +48,10 @@ def test_custom_user_model_defined_and_role_properties():
     assert guest.is_archivist is False
     assert guest.is_administrator is False
 
-    member = make_user("member_test", ROLE_MEMBER)
-    assert member.is_member is True
-    assert member.is_guest is False
+    # The member role alone is not membership: only a current subscription is (ILMDAS-32).
+    stray = make_user("member_test", ROLE_MEMBER)
+    assert stray.is_member is False
+    assert stray.is_guest is True
 
     staff = make_user("staff_test", ROLE_LIBRARIAN)
     assert staff.is_library_staff is True
@@ -365,7 +366,7 @@ def test_status_lifecycle_values_activation_and_deactivation_fr_sec_002():
     # Deactivation lifecycle
     account.deactivate()
     account.refresh_from_db()
-    assert account.status == UserAccountStatus.INACTIVE
+    assert account.status == UserAccountStatus.DEACTIVATED
     assert account.is_active is False
 
     # Activation lifecycle
@@ -381,7 +382,7 @@ def test_status_lifecycle_values_activation_and_deactivation_fr_sec_002():
     assert account.is_active is False
 
     # Other lifecycle values
-    for lifecycle_status in (UserAccountStatus.PENDING, UserAccountStatus.DEACTIVATED):
+    for lifecycle_status in (UserAccountStatus.PENDING, UserAccountStatus.INACTIVE):
         account.status = lifecycle_status
         account.save()
         account.refresh_from_db()
