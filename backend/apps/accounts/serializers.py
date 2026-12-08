@@ -111,6 +111,19 @@ class UserSummarySerializer(ContactVisibilitySerializerMixin, serializers.ModelS
         return role_list(obj)
 
 
+class StaffAccountSerializer(ContactVisibilitySerializerMixin, serializers.ModelSerializer):
+    """Serializer for staff accounts list (ILMDAS-551)."""
+
+    roles = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = ["id", "username", "email", "status", "roles"]
+
+    def get_roles(self, obj):
+        return role_list(obj)
+
+
 # Authentication Serializers (custom User model)
 
 

@@ -56,6 +56,7 @@ from apps.accounts.serializers import (
     ResendVerificationSerializer,
     RoleSerializer,
     StaffAccountCreateSerializer,
+    StaffAccountSerializer,
     UserProfileSerializer,
     UserSummarySerializer,
     check_password_strength,
@@ -110,7 +111,7 @@ class UserListView(APIView):
 
     def get(self, request):
         users = User.objects.all().order_by("username")
-        serializer = UserSummarySerializer(users, many=True, context={"request": request})
+        serializer = StaffAccountSerializer(users, many=True, context={"request": request})
         return Response(serializer.data)
 
 

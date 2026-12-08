@@ -30,8 +30,8 @@ export type StaffAccount = {
   email: string
   status: string
   roles: { code: string; name: string }[]
-  /** False when the account was created but the invite email could not be sent. */
-  email_sent: boolean
+  /** False when the account was created but the invite email could not be sent. Not always present in list views. */
+  email_sent?: boolean
 }
 
 type DetailResponse = { detail: string }
@@ -73,4 +73,9 @@ export function resendStaffInvite(userId: number): Promise<DetailResponse> {
     undefined,
     "The invite could not be sent."
   )
+}
+
+/** List all staff accounts (system administrators only). */
+export function fetchStaffAccounts(): Promise<StaffAccount[]> {
+  return sendJson("/api/v1/users/", undefined, "Could not load staff accounts.")
 }

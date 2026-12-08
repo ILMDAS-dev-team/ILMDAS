@@ -80,7 +80,7 @@ export async function sendJson<T>(
   path: string,
   body: unknown,
   fallback: string,
-  method: "POST" | "PATCH" | "PUT" = "POST"
+  method: "POST" | "PATCH" | "PUT" | "DELETE" = "POST"
 ): Promise<T> {
   const csrfToken = await ensureCsrfCookie()
   const { response } = await apiFetch(path, {
@@ -90,6 +90,9 @@ export async function sendJson<T>(
   })
   if (!response.ok) {
     throw await readApiError(response, fallback)
+  }
+  if (method === "DELETE") {
+    return undefined as T
   }
   return (await response.json()) as T
 }
