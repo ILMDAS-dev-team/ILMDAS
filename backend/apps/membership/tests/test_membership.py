@@ -25,6 +25,7 @@ from apps.accounts.constants import (
 from apps.accounts.testing import make_user
 from apps.audit.models import AuditRecord
 from apps.core.storage import ObjectStorageError, StoredObject
+from apps.core.throttling import PUBLIC_CONTENT_THROTTLES
 from apps.membership import services
 from apps.membership.models import (
     MembershipDocument,
@@ -34,6 +35,7 @@ from apps.membership.models import (
 )
 from apps.membership.permissions import IsMember
 from apps.membership.testing import make_category, make_plan
+from apps.membership.views import PublicPlanListView
 
 PDF_BYTES = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF"
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
@@ -236,6 +238,12 @@ def test_public_plan_list_shows_active_plans_with_formatted_prices(api_client, p
     assert by_slug["standard"]["price_display"] == "ETB 250.00"
     assert by_slug["global"]["price_display"] == "USD 1,500.00"
     assert "is_active" not in by_slug["standard"]
+
+
+def test_public_plan_list_uses_per_minute_public_content_throttles():
+    # The daily anonymous limit is too low for a page guests browse to choose a plan.
+    throttles = [type(throttle) for throttle in PublicPlanListView().get_throttles()]
+    assert throttles == PUBLIC_CONTENT_THROTTLES
 
 
 @pytest.mark.django_db

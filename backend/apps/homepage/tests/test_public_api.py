@@ -11,6 +11,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.accounts.testing import make_user
+from apps.core.throttling import PUBLIC_CONTENT_THROTTLES
 from apps.homepage.models import (
     ContentCard,
     ContentSection,
@@ -22,6 +23,7 @@ from apps.homepage.models import (
     ResourceCategory,
 )
 from apps.homepage.services import build_homepage_payload
+from apps.homepage.views import HomepageView
 
 HOME_URL = "/api/v1/website/home/"
 
@@ -121,6 +123,13 @@ def public_content(db):
         published_update=published_update,
         future_update=future_update,
     )
+
+
+def test_homepage_uses_per_minute_public_content_throttles():
+    # Every public page loads this payload, so the daily anonymous limit would block
+    # ordinary browsing; use the shared per-minute public content scope instead.
+    throttles = [type(throttle) for throttle in HomepageView().get_throttles()]
+    assert throttles == PUBLIC_CONTENT_THROTTLES
 
 
 @pytest.mark.django_db
