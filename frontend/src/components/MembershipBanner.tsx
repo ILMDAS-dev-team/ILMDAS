@@ -14,7 +14,7 @@ export function MembershipBanner() {
         <h2 id="catalogue-membership-title">{t("catalogue.banner.title")}</h2>
         <p>{t("catalogue.banner.text")}</p>
       </div>
-      <Link className="button button--gold" href="/membership">
+      <Link className="button button--gold" href="/plans">
         {t("catalogue.banner.cta")}
         <Icon name="arrow" width={18} height={18} />
       </Link>

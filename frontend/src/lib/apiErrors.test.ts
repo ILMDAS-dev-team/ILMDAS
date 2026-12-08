@@ -44,7 +44,7 @@ describe("readApiError", () => {
 
   test("uses a status message when there are no errors", async () => {
     const error = await readApiError(fakeResponse(429, { code: "rate_limit" }), "fallback")
-    expect(error.message).toBe("Too many attempts. Wait a few minutes and try again.")
+    expect(error.message).toBe("Too many requests. Try again later.")
   })
 
   test("uses the fallback for an unknown status without a body", async () => {

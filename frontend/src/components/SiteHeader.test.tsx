@@ -27,7 +27,7 @@ const links = [
   { href: "/", label: "Home", translationKey: "nav.home" },
   { href: "/catalogue", label: "Catalogue", translationKey: "nav.catalogue" },
   { href: "/archive", label: "Archive", translationKey: "nav.archive" },
-  { href: "/membership", label: "Membership", translationKey: "nav.membership" },
+  { href: "/plans", label: "Membership", translationKey: "nav.membership" },
   { href: "/about", label: "About", translationKey: "nav.about" },
 ]
 
@@ -44,7 +44,7 @@ function renderHeader(pathname: string) {
 }
 
 test("shows public navigation and highlights the active page", () => {
-  renderHeader("/membership")
+  renderHeader("/plans")
 
   for (const label of ["Home", "Catalogue", "Archive", "Membership", "About"]) {
     expect(screen.getByRole("link", { name: label })).toBeInTheDocument()

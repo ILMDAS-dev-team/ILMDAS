@@ -19,6 +19,12 @@ export function HomePage() {
   const featured = homepage.featuredResources.filter(
     (resource) => resource.accessStatus !== "restricted"
   )
+  // The managed default pointed at the old membership request page; the public plan
+  // selection page is /plans now. Custom paths set by content editors still win.
+  const membershipHref =
+    !homepage.membership.path || homepage.membership.path === "/membership"
+      ? "/plans"
+      : homepage.membership.path
 
   return (
     <>
@@ -151,7 +157,7 @@ export function HomePage() {
           <h2 id="membership-title">{homepage.membership.title}</h2>
           <p>{homepage.membership.description}</p>
         </div>
-        <Link className="button button--gold" href={homepage.membership.path || "/membership"}>
+        <Link className="button button--gold" href={membershipHref}>
           {t("section.membership.cta")}
           <Icon name="arrow" width={18} height={18} />
         </Link>

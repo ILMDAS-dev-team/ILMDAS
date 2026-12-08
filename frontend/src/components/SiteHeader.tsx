@@ -17,7 +17,7 @@ const NAV_KEYS: Record<string, string> = {
   "/": "nav.home",
   "/catalogue": "nav.catalogue",
   "/archive": "nav.archive",
-  "/membership": "nav.membership",
+  "/plans": "nav.membership",
   "/about": "nav.about",
 }
 
