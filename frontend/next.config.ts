@@ -7,7 +7,11 @@ const nextConfig: NextConfig = {
   async redirects() {
     // /login is the single sign-in route; keep old /sign-in links working.
     // Query strings such as ?next= are carried over.
-    return [{ source: "/sign-in", destination: "/login", permanent: false }]
+    return [
+      { source: "/sign-in", destination: "/login", permanent: false },
+      // E-books are the Books tab of the catalogue. The query (q, category) is kept.
+      { source: "/opac", destination: "/catalogue?format=books", permanent: false },
+    ]
   },
   async headers() {
     return [

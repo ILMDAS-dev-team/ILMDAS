@@ -6,24 +6,56 @@ Covers FR-CAT-001, FR-CAT-002, FR-CAT-003 and UC-01.
 
 from __future__ import annotations
 
-from django.http import Http404
+from django.conf import settings
+from django.db.models import Count, F, Q
+from django.db.models.functions import Lower
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils.http import content_disposition_header
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotAuthenticated, PermissionDenied, ValidationError
+from rest_framework.negotiation import DefaultContentNegotiation
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import HasRole
+from apps.accounts.throttling import UploadRateThrottle
+from apps.core.pagination import NumberedPagination
 
 from . import access, services
 from .constants import CATALOGUE_MANAGER_ROLES
 from .models import Resource
-from .serializers import ResourceSerializer
+from .public import FORMATS, format_of, public_queryset
+from .serializers import (
+    CatalogueQuerySerializer,
+    PublicItemDetailSerializer,
+    PublicItemSerializer,
+    ResourceSerializer,
+)
+from .throttling import CATALOGUE_THROTTLES
 
 
 def _options(choices) -> list[dict[str, str]]:
     return [{"value": value, "label": label} for value, label in choices]
+
+
+def _uploaded(request):
+    uploaded = request.FILES.get("file")
+    if uploaded is None:
+        raise ValidationError({"file": ["Attach a file."]})
+    return uploaded
+
+
+def _cover_response(resource: Resource, *, cache: str) -> HttpResponse:
+    if not resource.has_cover:
+        raise Http404
+    response = HttpResponse(services.read_cover(resource), content_type=resource.cover_mime)
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Cache-Control"] = cache
+    return response
 
 
 class ResourceViewSet(
@@ -90,6 +122,45 @@ class ResourceViewSet(
         resource = services.reindex_resource(self.get_object(), actor=request.user, request=request)
         return Response(self.get_serializer(resource).data)
 
+    @action(
+        detail=True,
+        methods=["get", "post", "delete"],
+        url_path="cover",
+        parser_classes=[MultiPartParser, FormParser],
+        throttle_classes=[UploadRateThrottle],
+    )
+    def cover(self, request, pk=None):
+        """See (GET), replace (POST, multipart ``file``) or remove (DELETE) the cover image."""
+        resource = self.get_object()
+        if request.method == "GET":
+            # Drafts too, so staff can check the cover before publishing.
+            return _cover_response(resource, cache="private, no-store")
+        if request.method == "DELETE":
+            resource = services.remove_cover(resource, actor=request.user, request=request)
+        else:
+            resource = services.upload_cover(
+                resource, _uploaded(request), actor=request.user, request=request
+            )
+        return Response(self.get_serializer(resource).data)
+
+    @action(
+        detail=True,
+        methods=["post", "delete"],
+        url_path="file",
+        parser_classes=[MultiPartParser, FormParser],
+        throttle_classes=[UploadRateThrottle],
+    )
+    def file(self, request, pk=None):
+        """Replace (POST, multipart ``file``: a PDF) or remove (DELETE) the e-book file."""
+        resource = self.get_object()
+        if request.method == "DELETE":
+            resource = services.remove_file(resource, actor=request.user, request=request)
+        else:
+            resource = services.upload_file(
+                resource, _uploaded(request), actor=request.user, request=request
+            )
+        return Response(self.get_serializer(resource).data)
+
 
 class ResourceAccessView(APIView):
     """Whether the caller may read a resource, and which plans would open it (ILMDAS-547).
@@ -100,27 +171,134 @@ class ResourceAccessView(APIView):
     """
 
     permission_classes = [AllowAny]
+    throttle_classes = CATALOGUE_THROTTLES
 
     def get(self, request, pk: int):
         resource = get_object_or_404(Resource, pk=pk)
         decision = access.can_read(request.user, resource)
         if decision.reason == access.NOT_FOUND:
             raise Http404
-        plans = [] if decision.allowed else access.unlocking_plans(resource)
-        return Response(
-            {
-                "can_read": decision.allowed,
-                "reason": decision.reason,
-                "access_level": resource.access_level,
-                "category": resource.category,
-                "unlocking_plans": [
-                    {
-                        "slug": plan.slug,
-                        "name": plan.name,
-                        "price_display": plan.price_display,
-                        "is_free": plan.is_free,
-                    }
-                    for plan in plans
-                ],
-            }
+        return Response(access.access_payload(resource, decision))
+
+
+class _NoFormatOverride:
+    URL_FORMAT_OVERRIDE = None
+
+
+class FormatIsAFilterNegotiation(DefaultContentNegotiation):
+    """Read ``?format=`` as the catalogue tab, not as DRF's renderer override.
+
+    Otherwise ``?format=video`` asks for a "video" renderer and answers 404.
+    """
+
+    settings = _NoFormatOverride()
+
+
+class PublicCatalogueViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    """The public catalogue: browse, search and open records by format tab (ILMDAS-41).
+
+    Open to everyone. Lists only published records that are public, members-only or
+    restricted (``public.public_queryset``); each carries whether the caller may read
+    it. Staff-only records and drafts answer 404 here, even to staff.
+
+    ``GET items/?format=&q=&category=&language=&access=&sort=&page=``
+    ``GET items/<id>/`` adds the description and the plans that would open the record.
+    ``GET items/facets/?format=`` counts records per tab, and per subject in a tab.
+    """
+
+    permission_classes = [AllowAny]
+    throttle_classes = CATALOGUE_THROTTLES
+    pagination_class = NumberedPagination
+    content_negotiation_class = FormatIsAFilterNegotiation
+
+    def get_serializer_class(self):
+        return PublicItemDetailSerializer if self.action == "retrieve" else PublicItemSerializer
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context["reader"] = access.reader_context(self.request.user)
+        return context
+
+    def get_queryset(self):
+        if self.action != "list":
+            return public_queryset()
+        query = CatalogueQuerySerializer(data=self.request.query_params)
+        query.is_valid(raise_exception=True)
+        filters = query.validated_data
+
+        queryset = public_queryset(filters["format"])
+        if filters["q"]:
+            text = filters["q"]
+            queryset = queryset.filter(
+                Q(title__icontains=text)
+                | Q(creator__icontains=text)
+                | Q(identifier__icontains=text)
+            )
+        if filters["category"]:
+            queryset = queryset.filter(category=filters["category"])
+        if filters["language"]:
+            queryset = queryset.filter(language=filters["language"])
+        if filters["access"] == "public":
+            queryset = queryset.filter(access_level=Resource.AccessLevel.PUBLIC)
+        elif filters["access"] == "member":
+            queryset = queryset.exclude(access_level=Resource.AccessLevel.PUBLIC)
+        if filters["sort"] == "title":
+            return queryset.order_by(Lower("title"), "id")
+        return queryset.order_by(F("published_at").desc(nulls_last=True), "-id")
+
+    @action(detail=False, methods=["get"], url_path="facets")
+    def facets(self, request):
+        """Records per format tab, and per subject within the chosen tab (zeros included)."""
+        query = CatalogueQuerySerializer(data={"format": request.query_params.get("format", "all")})
+        query.is_valid(raise_exception=True)
+        format_code = query.validated_data["format"]
+
+        formats = dict.fromkeys(FORMATS, 0)
+        for row in public_queryset().values("resource_type").annotate(total=Count("id")):
+            formats["all"] += row["total"]
+            tab = format_of(row["resource_type"])
+            if tab:
+                formats[tab] += row["total"]
+
+        categories = dict.fromkeys(Resource.Category.values, 0)
+        rows = public_queryset(format_code).values("category").annotate(total=Count("id"))
+        for row in rows:
+            if row["category"] in categories:
+                categories[row["category"]] += row["total"]
+        return Response({"formats": formats, "categories": categories})
+
+    @action(detail=True, methods=["get"], url_path="cover")
+    def cover(self, request, pk=None):
+        """The cover image of any listed record. Covers are not restricted, so they cache."""
+        return _cover_response(self.get_object(), cache="public, max-age=86400")
+
+    @action(detail=True, methods=["get"], url_path="read")
+    def read(self, request, pk=None):
+        """The e-book file, for a reader the access rules allow (ILMDAS-55).
+
+        Checked again here on every open: the "Read online" button is only a shortcut.
+        Shown inline, never cached, and only framed by this site and the frontend.
+        """
+        resource = self.get_object()
+        if resource.resource_type not in services.READABLE_TYPES or not resource.has_file:
+            raise Http404
+        decision = access.decide(access.reader_context(request.user), resource)
+        if not decision.allowed:
+            if decision.reason == access.SIGN_IN:
+                raise NotAuthenticated()
+            raise PermissionDenied("Your membership does not include this item.")
+        body = services.read_file(resource, actor=request.user, request=request)
+        response = HttpResponse(body, content_type=resource.file_mime or "application/pdf")
+        response["Content-Disposition"] = (
+            content_disposition_header(as_attachment=False, filename=resource.file_name) or "inline"
         )
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Cache-Control"] = "private, no-store"
+        # The reader page embeds the file; allow only our own site and the frontend.
+        response.xframe_options_exempt = True
+        response["Content-Security-Policy"] = f"frame-ancestors 'self' {settings.FRONTEND_BASE_URL}"
+        return response

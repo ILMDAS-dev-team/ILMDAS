@@ -6,7 +6,8 @@
  * assigns the stable identifier; clients never send it, so an edit keeps the same one.
  */
 
-import { getJson, sendJson } from "@/lib/apiErrors"
+import { apiBaseUrl, apiFetch, csrfHeader, ensureCsrfCookie } from "@/lib/api"
+import { getJson, readApiError, sendJson } from "@/lib/apiErrors"
 
 export type ResourceType =
   | "ebook"
@@ -18,7 +19,8 @@ export type ResourceType =
   | "report"
   | "manuscript"
   | "map"
-  | "audiovisual"
+  | "video"
+  | "audio"
   | "digital_object"
   | "other"
 
@@ -32,7 +34,8 @@ export const RESOURCE_TYPE_LABELS: Record<ResourceType, string> = {
   report: "Report",
   manuscript: "Manuscript",
   map: "Map",
-  audiovisual: "Audiovisual",
+  video: "Video",
+  audio: "Audio",
   digital_object: "Digital object",
   other: "Other",
 }
@@ -115,6 +118,12 @@ export type Resource = {
   category_label: string
   access_level: AccessLevel
   access_level_label: string
+  description: string
+  has_cover: boolean
+  has_file: boolean
+  file_name: string
+  file_size: number
+  file_uploaded_at: string | null
   status: ResourceStatus
   status_label: string
   published_at: string | null
@@ -140,6 +149,7 @@ export type ResourceInput = {
   ownership: string
   category: string
   access_level: AccessLevel
+  description: string
 }
 
 export function fetchResources(): Promise<Resource[]> {
@@ -181,4 +191,51 @@ export function retryResourceIndex(id: number): Promise<Resource> {
     undefined,
     "The search index could not be updated."
   )
+}
+
+// ---- Cover image and e-book file (ILMDAS-55) ----
+
+export type ResourceUpload = "cover" | "file"
+
+/** Upload a cover (JPEG, PNG or WebP) or the e-book PDF. Multipart: the browser sets the type. */
+export async function uploadResourceAsset(
+  id: number,
+  kind: ResourceUpload,
+  file: File
+): Promise<Resource> {
+  const csrfToken = await ensureCsrfCookie()
+  const form = new FormData()
+  form.append("file", file)
+  const { response } = await apiFetch(`/api/v1/catalogue/resources/${id}/${kind}/`, {
+    method: "POST",
+    headers: csrfHeader(csrfToken),
+    body: form,
+  })
+  if (!response.ok) {
+    throw await readApiError(
+      response,
+      kind === "cover" ? "The cover could not be uploaded." : "The file could not be uploaded."
+    )
+  }
+  return (await response.json()) as Resource
+}
+
+export async function removeResourceAsset(id: number, kind: ResourceUpload): Promise<Resource> {
+  const csrfToken = await ensureCsrfCookie()
+  const { response } = await apiFetch(`/api/v1/catalogue/resources/${id}/${kind}/`, {
+    method: "DELETE",
+    headers: csrfHeader(csrfToken),
+  })
+  if (!response.ok) {
+    throw await readApiError(
+      response,
+      kind === "cover" ? "The cover could not be removed." : "The file could not be removed."
+    )
+  }
+  return (await response.json()) as Resource
+}
+
+/** Staff preview of the cover, drafts included. `version` busts the browser cache after a change. */
+export function resourceCoverUrl(id: number, version: string): string {
+  return `${apiBaseUrl()}/api/v1/catalogue/resources/${id}/cover/?v=${encodeURIComponent(version)}`
 }

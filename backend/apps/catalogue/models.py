@@ -58,7 +58,8 @@ class Resource(models.Model):
         REPORT = "report", "Report"
         MANUSCRIPT = "manuscript", "Manuscript"
         MAP = "map", "Map"
-        AUDIOVISUAL = "audiovisual", "Audiovisual"
+        VIDEO = "video", "Video"
+        AUDIO = "audio", "Audio"
         DIGITAL_OBJECT = "digital_object", "Digital object"
         OTHER = "other", "Other"
 
@@ -140,6 +141,19 @@ class Resource(models.Model):
         db_index=True,
     )
     published_at = models.DateTimeField(null=True, blank=True)
+
+    # Shown on the public record page (ILMDAS-55).
+    description = models.TextField(blank=True, max_length=2000)
+    # Cover image and the readable file (an e-book PDF) live in private object storage;
+    # only their keys are kept here. The public API reads them through access checks.
+    cover_object_key = models.CharField(max_length=255, blank=True, editable=False)
+    cover_mime = models.CharField(max_length=32, blank=True, editable=False)
+    file_object_key = models.CharField(max_length=255, blank=True, editable=False)
+    file_name = models.CharField(max_length=255, blank=True, editable=False)
+    file_mime = models.CharField(max_length=64, blank=True, editable=False)
+    file_size = models.PositiveBigIntegerField(default=0, editable=False)
+    file_uploaded_at = models.DateTimeField(null=True, blank=True, editable=False)
+
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -188,6 +202,14 @@ class Resource(models.Model):
     def is_approved(self) -> bool:
         """Approved records are the ones published to the catalogue index."""
         return self.status == self.ResourceStatus.PUBLISHED
+
+    @property
+    def has_cover(self) -> bool:
+        return bool(self.cover_object_key)
+
+    @property
+    def has_file(self) -> bool:
+        return bool(self.file_object_key)
 
     @property
     def indexing_failed(self) -> bool:

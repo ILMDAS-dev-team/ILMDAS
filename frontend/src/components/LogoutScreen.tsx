@@ -56,7 +56,9 @@ export function LogoutScreen() {
               <a className="button-primary" href="/login">
                 Sign in again
               </a>
-              <a className="button-secondary" href="/opac">
+              {/* A full page load, like "Sign in again": nothing of the old session stays in memory. */}
+              {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+              <a className="button-secondary" href="/catalogue?format=books">
                 Go to E-Books
               </a>
             </div>

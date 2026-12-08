@@ -20,7 +20,7 @@ export function CategoryList({ categories }: { categories: ResourceCategory[] })
         if (category.query) query.set("q", category.query)
         return (
           <li key={category.slug}>
-            <Link href={`/opac?${query.toString()}`}>
+            <Link href={`/catalogue?${query.toString()}`}>
               <Icon name={category.icon || "layers"} width={20} height={20} />
               <span>{category.label}</span>
             </Link>

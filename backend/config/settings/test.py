@@ -45,6 +45,8 @@ REST_FRAMEWORK = {
         "password_reset": "1000/minute",  # pragma: allowlist secret
         "password_reset_confirm": "1000/minute",  # pragma: allowlist secret
         "password_change": "1000/minute",  # pragma: allowlist secret
+        "catalogue_browse": "1000/minute",
+        "catalogue_browse_user": "1000/minute",
     },
 }
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"

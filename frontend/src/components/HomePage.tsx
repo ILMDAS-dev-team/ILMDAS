@@ -86,7 +86,7 @@ export function HomePage() {
             title={t("section.featured.title")}
             subtitle={t("section.featured.subtitle")}
           />
-          <Link className="text-link" href="/opac">
+          <Link className="text-link" href="/catalogue">
             {t("section.collection.all")}
             <Icon name="arrow" width={16} height={16} />
           </Link>

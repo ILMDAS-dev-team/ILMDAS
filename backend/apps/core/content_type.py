@@ -38,6 +38,10 @@ def detect_mime_type(body: bytes) -> str:
     if body.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
 
+    # WebP: RIFF....WEBP (catalogue covers; not in ALLOWED_MIME_TYPES for other uploads)
+    if body[:4] == b"RIFF" and body[8:12] == b"WEBP":
+        return "image/webp"
+
     # TIFF: II*\x00 (little-endian) or MM\x00* (big-endian)
     if body.startswith(b"II*\x00") or body.startswith(b"MM\x00*"):
         return "image/tiff"

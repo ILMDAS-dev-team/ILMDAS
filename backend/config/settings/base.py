@@ -163,8 +163,15 @@ REST_FRAMEWORK = {
         # legitimate link holder to correct a weak choice without being blocked.
         "password_reset_confirm": "10/minute",  # pragma: allowlist secret
         "password_change": "5/minute",  # pragma: allowlist secret
+        # Public catalogue browsing (apps.catalogue.throttling): several requests a page.
+        "catalogue_browse": "120/minute",
+        "catalogue_browse_user": "240/minute",
     },
 }
+
+# Largest e-book file staff may upload to the catalogue (ILMDAS-55), in bytes. The reader
+# loads the whole file, so keep it modest.
+CATALOGUE_MAX_FILE_BYTES = int(os.environ.get("CATALOGUE_MAX_FILE_BYTES") or 50 * 1024 * 1024)
 
 # Registration and invite emails (ILMDAS-549). The provider is an open decision
 # (ILMDAS-119): Django's email backend is the adapter, so a provider only needs settings.

@@ -16,11 +16,11 @@ function renderSearchBar() {
   )
 }
 
-test("search submits to the existing OPAC route with a category filter", () => {
+test("search submits to the catalogue with a category filter", () => {
   renderSearchBar()
   const form = screen.getByRole("search")
 
-  expect(form).toHaveAttribute("action", "/opac")
+  expect(form).toHaveAttribute("action", "/catalogue")
   expect(form).toHaveAttribute("method", "get")
   expect(screen.getByPlaceholderText("Title, author, subject or keyword")).toHaveAttribute(
     "name",
@@ -29,10 +29,31 @@ test("search submits to the existing OPAC route with a category filter", () => {
   expect(document.querySelector('input[name="category"]')).toHaveValue("ebooks")
 })
 
-test("popular suggestions link to OPAC searches", () => {
+test("popular suggestions link to catalogue searches", () => {
   renderSearchBar()
   expect(screen.getByRole("link", { name: "Afaan Oromo" })).toHaveAttribute(
     "href",
-    "/opac?q=Afaan%20Oromo"
+    "/catalogue?q=Afaan%20Oromo"
   )
+})
+
+test("shows the current search and keeps the given filters", () => {
+  render(
+    <LanguageProvider>
+      <SearchBar
+        label="Search books"
+        placeholder="Title, author or identifier"
+        buttonLabel="Search"
+        variant="section"
+        defaultValue="gadaa"
+        hiddenFields={{ format: "books", language: "", sort: "title" }}
+      />
+    </LanguageProvider>
+  )
+
+  expect(screen.getByRole("searchbox", { name: "Search books" })).toHaveValue("gadaa")
+  expect(document.querySelector('input[name="format"]')).toHaveValue("books")
+  expect(document.querySelector('input[name="sort"]')).toHaveValue("title")
+  // Empty filters are left out, so the URL stays short.
+  expect(document.querySelector('input[name="language"]')).toBeNull()
 })

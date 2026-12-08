@@ -5,6 +5,8 @@
  * chrome that is not managed as content.
  */
 
+import { catalogueStrings } from "@/lib/i18nCatalogue"
+
 export const LANGUAGE_CODES = ["en", "om", "am"] as const
 
 export type LanguageCode = (typeof LANGUAGE_CODES)[number]
@@ -375,5 +377,11 @@ const strings: Record<LanguageCode, Record<string, string>> = {
 }
 
 export function translate(language: LanguageCode, key: string): string {
-  return strings[language][key] ?? strings.en[key] ?? key
+  return (
+    strings[language][key] ??
+    catalogueStrings[language][key] ??
+    strings.en[key] ??
+    catalogueStrings.en[key] ??
+    key
+  )
 }

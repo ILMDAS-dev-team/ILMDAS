@@ -8,7 +8,7 @@ test("public homepage loads with navigation and no staff links", async ({ page }
   ).toBeVisible()
   const nav = page.getByRole("navigation", { name: "Public" })
   await expect(nav).toBeVisible()
-  await expect(nav.getByRole("link", { name: "E-Book" })).toBeVisible()
+  await expect(nav.getByRole("link", { name: "E-Book" })).toHaveCount(0)
   await expect(nav.getByRole("link", { name: "Catalogue" })).toBeVisible()
   await expect(nav.getByRole("link", { name: "Home" })).toHaveCSS("font-weight", "700")
   await expect(nav.getByRole("link", { name: "Home" })).toHaveCSS("font-size", "16px")
@@ -52,14 +52,13 @@ test("hero fills the viewport without clipping its image", async ({ page }) => {
   await expect(page.locator(".hero-slide-image").first()).toHaveCSS("object-fit", "contain")
 })
 
-test("E-Book navigation opens the existing search route", async ({ page }) => {
-  await page.goto("/")
-  await page
-    .getByRole("navigation", { name: "Public" })
-    .getByRole("link", { name: "E-Book" })
-    .click()
-  await expect(page).toHaveURL(/\/opac/)
-  await expect(page.getByRole("heading", { name: "E-Book", level: 1 })).toBeVisible()
+test("old E-Book links open the Books tab of the catalogue, keeping the search", async ({
+  page,
+}) => {
+  await page.goto("/opac?q=gadaa")
+  await expect(page).toHaveURL(/\/catalogue\?format=books&q=gadaa$/)
+  await expect(page.getByRole("heading", { name: "E-books and books", level: 1 })).toBeVisible()
+  await expect(page.getByRole("searchbox")).toHaveValue("gadaa")
 })
 
 test("Catalogue navigation opens the catalogue page", async ({ page }) => {
@@ -69,8 +68,30 @@ test("Catalogue navigation opens the catalogue page", async ({ page }) => {
     .getByRole("link", { name: "Catalogue" })
     .click()
   await expect(page).toHaveURL(/\/catalogue$/)
-  await expect(page.getByRole("heading", { name: "Catalogue", level: 1 })).toBeVisible()
-  await expect(page.getByRole("search")).toHaveAttribute("action", "/opac")
+  await expect(
+    page.getByRole("heading", { name: "Explore the library catalogue", level: 1 })
+  ).toBeVisible()
+  await expect(page.getByRole("search")).toHaveAttribute("action", "/catalogue")
+})
+
+test("catalogue tabs, results and an item page work together", async ({ page }) => {
+  await page.goto("/catalogue")
+  await page
+    .getByRole("navigation", { name: "Formats" })
+    .getByRole("link", { name: /Books/ })
+    .click()
+  await expect(page).toHaveURL(/\/catalogue\?format=books$/)
+  // Works with the API (seed_demo_catalogue) or NEXT_PUBLIC_CATALOGUE_SOURCE=sample.
+  await expect(page.locator(".catalogue-results-count")).toHaveText(/\d+ items?/)
+
+  const first = page.locator(".catalogue-item-card h3 a").first()
+  const title = (await first.textContent()) ?? ""
+  await first.click()
+  await expect(page).toHaveURL(/\/catalogue\/\d+$/)
+  await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible()
+  await expect(
+    page.getByRole("navigation", { name: "Public" }).getByRole("link", { name: "Catalogue" })
+  ).toHaveAttribute("aria-current", "page")
 })
 
 test("About page renders IQQO and ILMDAS content with the active About link", async ({ page }) => {
