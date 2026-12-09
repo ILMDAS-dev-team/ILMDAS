@@ -42,6 +42,7 @@ from apps.catalogue import services as catalogue
 from apps.catalogue.models import Resource
 from apps.circulation.models import PhysicalItem
 from apps.core.exceptions import ServiceUnavailable
+from apps.core.storage import ObjectStorageError
 from apps.membership import services as membership
 from apps.membership.models import MemberCategory, MembershipPlan
 
@@ -209,14 +210,34 @@ class Command(BaseCommand):
             help="Skip covers and PDFs (when object storage is not running).",
         )
 
+    def _delete_stored(self, keys: list[str]) -> None:
+        """Remove the reset records' files and covers from storage, after the rows are gone."""
+        storage = archive.ObjectStorage()
+        try:
+            for key in keys:
+                storage.delete(key)
+        except ObjectStorageError:
+            self.stdout.write(
+                self.style.WARNING("Object storage is not running: old demo files were kept.")
+            )
+            return
+        self.stdout.write(f"Deleted {len(keys)} stored demo files.")
+
     def handle(self, *args: Any, **options: Any) -> None:
         if not settings.DEBUG:
             raise CommandError("Demo data is for development only: DEBUG must be on.")
 
+        stale_keys: list[str] = []
         with transaction.atomic():
             if options["reset"]:
                 demo = {"resource__identifier__startswith": DEMO_PREFIX}
-                DigitalObject.objects.filter(**demo).delete()
+                files = DigitalObject.objects.filter(**demo)
+                covers = Resource.objects.filter(identifier__startswith=DEMO_PREFIX)
+                stale_keys = [
+                    *files.exclude(object_key="").values_list("object_key", flat=True),
+                    *covers.exclude(cover_object_key="").values_list("cover_object_key", flat=True),
+                ]
+                files.delete()
                 PhysicalItem.objects.filter(**demo).delete()
                 deleted, _ = Resource.objects.filter(identifier__startswith=DEMO_PREFIX).delete()
                 self.stdout.write(f"Deleted {deleted} demo records.")
@@ -226,6 +247,9 @@ class Command(BaseCommand):
                 librarian = self._accounts(options["password"])
             created = self._records(librarian)
             self._copies(librarian)
+
+        if stale_keys:
+            self._delete_stored(stale_keys)
 
         if not options["no_files"]:
             self._files(librarian)

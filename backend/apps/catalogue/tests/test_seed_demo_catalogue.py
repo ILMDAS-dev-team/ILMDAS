@@ -111,10 +111,14 @@ def test_printed_books_get_physical_copies_once():
 def test_reset_removes_demo_files_and_copies_too(monkeypatch):
     use_fake_storage(monkeypatch)
     call_command("seed_demo_catalogue")
+    old_keys = set(FakeStorage.bodies)
     call_command("seed_demo_catalogue", "--reset")
     assert DigitalObject.objects.filter(resource__identifier__startswith="DEMO-").count() == len(
         WITH_FILE
     )
+    # The old files and covers left storage with their records: nothing is orphaned.
+    assert old_keys <= set(FakeStorage.deleted)
+    assert len(FakeStorage.bodies) == len(WITH_FILE) + len(WITH_COVER)
     assert PhysicalItem.objects.filter(barcode__startswith="DEMO-").count() == len(COPIES)
 
 
