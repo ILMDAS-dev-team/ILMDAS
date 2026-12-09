@@ -3,6 +3,7 @@
 from django.conf import settings
 from django.urls import path
 
+from .dashboard import StaffDashboardView
 from .views import (
     CatalogueIndexView,
     ErrorProbeView,
@@ -16,6 +17,7 @@ from .views import (
 )
 
 urlpatterns = [
+    path("dashboard/", StaffDashboardView.as_view(), name="staff-dashboard"),
     path("health/", HealthView.as_view(), name="health"),
     path("storage/objects/", ObjectUploadView.as_view(), name="storage-upload"),
     path("storage/presign/", PresignedUploadView.as_view(), name="storage-presign"),
