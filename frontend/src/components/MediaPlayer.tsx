@@ -95,7 +95,7 @@ export function MediaPlayer({
               {t("catalogue.access.signIn")}
             </Link>
           ) : reason === "no_membership" || reason === "not_in_plan" ? (
-            <Link className="button button--gold" href="/membership">
+            <Link className="button button--gold" href="/plans">
               {t("catalogue.access.seePlans")}
             </Link>
           ) : null}

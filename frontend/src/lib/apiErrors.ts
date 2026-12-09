@@ -25,7 +25,7 @@ const STATUS_MESSAGES: Record<number, string> = {
   401: "Sign in to continue.",
   403: "You don't have permission to do this.",
   404: "This item could not be found.",
-  429: "Too many attempts. Wait a few minutes and try again.",
+  429: "Too many requests. Try again later.",
 }
 
 function firstMessage(value: unknown): string | undefined {
@@ -80,7 +80,7 @@ export async function sendJson<T>(
   path: string,
   body: unknown,
   fallback: string,
-  method: "POST" | "PATCH" | "PUT" = "POST"
+  method: "POST" | "PATCH" | "PUT" | "DELETE" = "POST"
 ): Promise<T> {
   const csrfToken = await ensureCsrfCookie()
   const { response } = await apiFetch(path, {
@@ -90,6 +90,9 @@ export async function sendJson<T>(
   })
   if (!response.ok) {
     throw await readApiError(response, fallback)
+  }
+  if (method === "DELETE") {
+    return undefined as T
   }
   return (await response.json()) as T
 }

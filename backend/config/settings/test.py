@@ -49,6 +49,8 @@ REST_FRAMEWORK = {
         "catalogue_browse_user": "1000/minute",
         "catalogue_media": "1000/minute",
         "catalogue_media_user": "1000/minute",
+        "public_content": "1000/minute",
+        "public_content_user": "1000/minute",
     },
 }
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"

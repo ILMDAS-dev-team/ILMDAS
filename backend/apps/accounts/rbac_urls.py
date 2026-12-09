@@ -8,6 +8,7 @@ from .views import (
     MemberListView,
     RoleListView,
     StaffAccountCreateView,
+    StaffAccountDetailView,
     StaffInviteResendView,
     UserListView,
     UserRoleAssignView,
@@ -18,6 +19,11 @@ urlpatterns = [
     path("roles/", RoleListView.as_view(), name="role-list"),
     path("users/", UserListView.as_view(), name="user-list"),
     path("users/staff/", StaffAccountCreateView.as_view(), name="staff-account-create"),
+    path(
+        "users/<int:user_id>/",
+        StaffAccountDetailView.as_view(),
+        name="staff-account-detail",
+    ),
     path(
         "users/<int:user_id>/invite/resend/",
         StaffInviteResendView.as_view(),

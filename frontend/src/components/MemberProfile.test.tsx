@@ -157,7 +157,7 @@ test("a signed-in guest without a membership is pointed to the plans", async () 
 
   expect(await screen.findByRole("link", { name: "Choose a membership plan" })).toHaveAttribute(
     "href",
-    "/membership"
+    "/plans"
   )
 })
 
@@ -210,7 +210,7 @@ test("a member whose subscription expired keeps their record and is asked to ren
   expect(screen.getByText(/Expired\./)).toBeInTheDocument()
   expect(screen.getByRole("link", { name: "Renew or choose a free plan" })).toHaveAttribute(
     "href",
-    "/membership"
+    "/plans"
   )
   expect(screen.queryByText("You are not a member yet.", { exact: false })).toBeNull()
 })

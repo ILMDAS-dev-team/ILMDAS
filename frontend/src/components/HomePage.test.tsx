@@ -65,10 +65,12 @@ test("renders the hero, discovery sections and membership call to action", async
   expect(screen.getByRole("heading", { name: "E-Books" })).toBeInTheDocument()
   expect(screen.getByRole("heading", { name: "From ILMDAS" })).toBeInTheDocument()
   expect(screen.getByRole("heading", { name: "Become a Member" })).toBeInTheDocument()
-  expect(screen.getByRole("link", { name: /Explore membership/ })).toHaveAttribute(
-    "href",
-    "/membership"
-  )
+  expect(screen.getByRole("link", { name: /Explore membership/ })).toHaveAttribute("href", "/plans")
+  // Plans open from the membership call to action, not as a section on the homepage.
+  expect(
+    screen.queryByRole("heading", { name: "Choose Your Membership Plan" })
+  ).not.toBeInTheDocument()
+  expect(screen.queryByRole("button", { name: "Subscribe Now" })).not.toBeInTheDocument()
 })
 
 test("shows only public featured resources and approved updates", async () => {

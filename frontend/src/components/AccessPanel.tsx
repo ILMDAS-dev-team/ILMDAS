@@ -117,7 +117,7 @@ export function AccessPanel({ item }: { item: CatalogueItemDetail }) {
                 </li>
               ))}
             </ul>
-            <Link className="button button--gold button--full" href="/membership">
+            <Link className="button button--gold button--full" href="/plans">
               {t("catalogue.access.seePlans")}
             </Link>
           </div>

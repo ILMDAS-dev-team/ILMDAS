@@ -89,7 +89,7 @@ test("visitors see the plans and are asked to sign in", async () => {
   expect(screen.getByText(/for 6 months/)).toBeInTheDocument()
   expect(screen.getAllByRole("link", { name: "Sign in to request" })[0]).toHaveAttribute(
     "href",
-    "/login?next=/membership"
+    "/login?next=/plans"
   )
   expect(fetchMyMembership).not.toHaveBeenCalled()
 })

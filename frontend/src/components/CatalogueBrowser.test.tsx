@@ -52,7 +52,7 @@ test("the Books tab shows its hero, tabs, subjects, results and pages", async ()
   // Some results need a plan, so the membership banner shows.
   expect(screen.getByRole("link", { name: /See membership plans/ })).toHaveAttribute(
     "href",
-    "/membership"
+    "/plans"
   )
 })
 

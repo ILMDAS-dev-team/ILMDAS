@@ -67,7 +67,7 @@ test("a guest is asked to sign in and shown the plans that open the item", async
   expect(panel.getByText("History reader")).toBeInTheDocument()
   expect(panel.getByRole("link", { name: "See membership plans" })).toHaveAttribute(
     "href",
-    "/membership"
+    "/plans"
   )
 })
 

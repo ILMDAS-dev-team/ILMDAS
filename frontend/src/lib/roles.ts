@@ -76,3 +76,22 @@ export function isStaff(user: AuthUser | null | undefined): boolean {
   if (!user) return false
   return user.roles.some((r) => STAFF_ROLE_CODES.includes(r.code))
 }
+
+import { sendJson } from "@/lib/apiErrors"
+
+export async function assignUserRole(userId: number, roleCode: string): Promise<void> {
+  await sendJson(
+    `/api/v1/users/${userId}/roles/`,
+    { role_code: roleCode },
+    "The role could not be assigned."
+  )
+}
+
+export async function removeUserRole(userId: number, roleCode: string): Promise<void> {
+  await sendJson(
+    `/api/v1/users/${userId}/roles/${roleCode}/`,
+    undefined,
+    "The role could not be removed.",
+    "DELETE"
+  )
+}
