@@ -27,6 +27,7 @@ const ACCESS_OPTIONS = [
   { value: "public", label: "Public" },
   { value: "member", label: "Members only" },
   { value: "restricted", label: "Restricted" },
+  { value: "staff", label: "Staff only" },
 ]
 
 function formatDate(value: string | null): string {

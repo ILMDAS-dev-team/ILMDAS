@@ -185,3 +185,11 @@ test("review: the watermark shows on flagged scans, and librarians only read", a
   expect(screen.queryByRole("button", { name: "Approve for search" })).not.toBeInTheDocument()
   expect(screen.getByLabelText("Text")).toHaveAttribute("readonly")
 })
+
+test("review: a staff-only file shows Staff only in its access setting", async () => {
+  ;(fetchObject as jest.Mock).mockResolvedValue(object({ access_level: "staff" }))
+  renderWith(<ArchiveReview id={5} />)
+  const access = await screen.findByLabelText(/Access/)
+  expect(access).toHaveValue("staff")
+  expect(screen.getByRole("option", { name: "Staff only" })).toBeInTheDocument()
+})

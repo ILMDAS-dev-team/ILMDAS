@@ -38,8 +38,8 @@ export type DigitalObject = {
   pages: number | null
   width: number | null
   height: number | null
-  access_level: "" | "public" | "member" | "restricted"
-  effective_access_level: "public" | "member" | "restricted"
+  access_level: "" | "public" | "member" | "restricted" | "staff"
+  effective_access_level: "public" | "member" | "restricted" | "staff"
   rights_statement: string
   attribution: string
   source_url: string

@@ -11,6 +11,7 @@ from decimal import Decimal
 from io import StringIO
 
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.utils import timezone
 
@@ -135,6 +136,28 @@ def test_approved_text_goes_into_the_search_document(archivist_client, search_in
     response = _save(archivist_client, scan, "Different notes")
     assert response.data["ocr_status"] == "pending"
     assert search_index.documents[str(record.pk)]["transcripts"] == ""
+
+
+@pytest.mark.django_db
+def test_replacing_the_file_sends_approved_text_back_to_review(
+    archivist_client, api_client, search_index
+):
+    record = _manuscript()
+    scan = _scan(record)
+    _save(archivist_client, scan, f"Notes on {WORD}")
+    archivist_client.post(f"{OBJECTS}{scan.pk}/approve/")
+
+    new_scan = SimpleUploadedFile("page-2.png", PNG + b"", content_type="image/png")
+    response = archivist_client.post(
+        f"{OBJECTS}{scan.pk}/upload/", {"file": new_scan}, format="multipart"
+    )
+    assert response.status_code == 200
+    assert response.data["ocr_status"] == "pending"
+    assert response.data["ocr_reviewed_at"] is None
+    assert response.data["transcript"] == f"Notes on {WORD}"  # kept, to review again
+    assert search_index.documents[str(record.pk)]["transcripts"] == ""
+    api_client.force_authenticate(None)
+    assert _search(api_client, WORD) == []
 
 
 @pytest.mark.django_db

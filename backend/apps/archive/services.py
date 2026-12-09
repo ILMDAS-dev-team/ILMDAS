@@ -196,24 +196,31 @@ def upload_file(
 ) -> DigitalObject:
     """Store the object's file, replacing any earlier one (ILMDAS-57).
 
-    - A file of the wrong type or over the kind's size limit answers 400; the object is
-      unchanged.
+    - An empty file, one of the wrong type or one over the kind's size limit answers 400
+      and marks a new object failed with the reason; a published file is kept.
+    - Replacing a file sends approved text back to review (pending).
     - If the client sent a checksum and the stored file does not match, the stored copy
       is deleted and the object is marked failed (ILMDAS-211).
     - A storage failure marks the object failed and answers 503, so staff can retry.
     - A failed replacement leaves an object's published file in place.
     """
     limit = max_bytes(obj.kind)
+
+    def refuse(reason: str) -> ValidationError:
+        # Kept on the object so the workspace shows why and offers a retry.
+        _fail(obj, reason, actor=actor, request=request)
+        return ValidationError({"file": [reason]})
+
     if not uploaded.size:
-        raise ValidationError({"file": ["The file is empty."]})
+        raise refuse("The file is empty.")
     if uploaded.size > limit:
-        raise ValidationError({"file": [f"This file must be at most {limit // (1024 * 1024)} MB."]})
+        raise refuse(f"This file must be at most {limit // (1024 * 1024)} MB.")
     uploaded.seek(0)
     detected = detect_mime_type(uploaded.read(4096))
     uploaded.seek(0)
     served = KIND_TYPES[obj.kind].get(detected)
     if served is None:
-        raise ValidationError({"file": [f"Upload a {KIND_FORMATS[obj.kind]} file."]})
+        raise refuse(f"Upload a {KIND_FORMATS[obj.kind]} file.")
     mime, extension = served
 
     # Read before storing: boto3 closes the file once it is uploaded.
@@ -250,10 +257,18 @@ def upload_file(
         locked.failure_reason = ""
         locked.fixity_checked_at = now
         locked.fixity_ok = True
+        # Text approved for the old file may not describe the new one: review it again.
+        text_withdrawn = bool(previous) and locked.ocr_status == DigitalObject.OcrStatus.APPROVED
+        if text_withdrawn:
+            locked.ocr_status = DigitalObject.OcrStatus.PENDING
+            locked.ocr_reviewed_by = None
+            locked.ocr_reviewed_at = None
         locked.updated_by = actor
         locked.save()
     if previous and previous != key:
         storage.delete(previous)
+    if text_withdrawn:
+        _reindex(locked, actor, request)  # the old text leaves search until approved again
     _audit(
         "archive.object.uploaded",
         actor,
