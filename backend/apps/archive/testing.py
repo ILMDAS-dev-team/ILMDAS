@@ -43,6 +43,7 @@ class FakeStorage:
         self._check()
         fileobj.seek(0)
         body = fileobj.read()
+        fileobj.close()  # like boto3's upload_fileobj, which closes the file when done
         FakeStorage.bodies[object_key] = body
         return StoredFile(
             object_key=object_key,
