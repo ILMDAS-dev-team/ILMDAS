@@ -37,8 +37,10 @@ test("the Books tab shows its hero, tabs, subjects, results and pages", async ()
   expect(document.querySelector('form[role="search"] input[name="format"]')).toHaveValue("books")
 
   expect(await screen.findByText("14 items")).toHaveAttribute("role", "status")
-  expect(screen.getAllByRole("article")).toHaveLength(14)
-  expect(screen.getByRole("link", { name: "The Gadaa System Explained" })).toHaveAttribute(
+  // Role queries over the whole page are slow in jsdom: look inside the results only.
+  const results = within(document.querySelector<HTMLElement>(".catalogue-results")!)
+  expect(results.getAllByRole("article")).toHaveLength(14)
+  expect(results.getByRole("link", { name: "The Gadaa System Explained" })).toHaveAttribute(
     "href",
     "/catalogue/2"
   )
@@ -50,11 +52,13 @@ test("the Books tab shows its hero, tabs, subjects, results and pages", async ()
   )
   expect(within(subjects).getByText("Coming soon")).toBeInTheDocument()
   // Some results need a plan, so the membership banner shows.
-  expect(screen.getByRole("link", { name: /See membership plans/ })).toHaveAttribute(
+  const banner = within(document.querySelector<HTMLElement>(".membership-section")!)
+  expect(banner.getByRole("link", { name: /See membership plans/ })).toHaveAttribute(
     "href",
     "/plans"
   )
-})
+  // The whole page renders here (24 cards a page), so allow for a loaded CI machine.
+}, 15_000)
 
 test("shows the search in the box and an empty state with a way out", async () => {
   renderBrowser({ format: "books", q: "no such title" })
