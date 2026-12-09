@@ -1,20 +1,20 @@
-import Link from "next/link"
+import { CatalogueBrowser } from "@/components/CatalogueBrowser"
+import { parseCatalogueFilters } from "@/lib/publicCatalogue"
 
-export default function ArchivePage() {
+type ArchivePageProps = {
+  searchParams: Promise<Record<string, string | string[] | undefined>>
+}
+
+/**
+ * The public Digital Archive: manuscripts, maps and photographs, shown with the same
+ * cards and filters as the catalogue's Archives tab. Each item opens the scan viewer.
+ */
+export default async function ArchivePage({ searchParams }: ArchivePageProps) {
+  const { filters, droppedCategory } = parseCatalogueFilters(await searchParams)
   return (
-    <section className="simple-page">
-      <h1>Digital Archive</h1>
-      <p>
-        The archive shares approved historical documents, oral histories, manuscripts and research
-        collections. Public materials are displayed here when approved by the archive team.
-      </p>
-      <p>
-        Restricted materials are never shown to anonymous visitors. Sign in to check whether your
-        account can access them.
-      </p>
-      <Link className="button button--dark" href="/login">
-        Sign in
-      </Link>
-    </section>
+    <CatalogueBrowser
+      filters={{ ...filters, format: "archives" }}
+      droppedCategory={droppedCategory}
+    />
   )
 }

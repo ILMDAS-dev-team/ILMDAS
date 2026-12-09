@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import { AccessPanel } from "@/components/AccessPanel"
 import { SampleDataNotice } from "@/components/CatalogueBrowser"
 import { ItemCover, ItemTag } from "@/components/ItemCard"
+import { ArchiveScans } from "@/components/ArchiveScans"
 import { MediaPlayer } from "@/components/MediaPlayer"
 import { useLanguage } from "@/context/LanguageContext"
 import { ApiRequestError } from "@/lib/apiErrors"
@@ -80,7 +81,10 @@ export function ItemDetail({ id }: { id: number }) {
 
   const { item } = state
   const formatHref = item.format ? catalogueHref({ ...DEFAULT_FILTERS, format: item.format }) : null
-  const playable = playableMedia(item)
+  // Scans the reader may open go to the scan viewer; recordings, and scans still locked
+  // (which explain why), go to the player band.
+  const scans = item.media.filter((m) => m.kind === "image" && m.can_open)
+  const playable = playableMedia(item).filter((m) => m.kind !== "image" || scans.length === 0)
   const callNumber = item.copies.find((copy) => copy.call_number)?.call_number
   const rights = item.media.find((m) => m.rights_statement || m.attribution)
   const details: [string, ReactNode][] = [
@@ -125,6 +129,9 @@ export function ItemDetail({ id }: { id: number }) {
       </nav>
 
       {playable.length > 0 ? <MediaPlayer item={item} media={playable} /> : null}
+      {scans.length > 0 ? (
+        <ArchiveScans item={item} scans={scans} anchor={playable.length === 0} />
+      ) : null}
 
       <article className="catalogue-detail">
         <ItemCover item={item} large title={item.title} />

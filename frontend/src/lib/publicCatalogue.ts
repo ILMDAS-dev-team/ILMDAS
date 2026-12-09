@@ -105,6 +105,10 @@ export type ItemMedia = {
   rights_statement: string
   attribution: string
   source_url: string
+  /** Draw the on-screen mark over this file (FR-ARC-004). */
+  watermark_required?: boolean
+  /** Approved text only, and only for readers who may open the file (ILMDAS-180). */
+  transcript?: string
   /** Decided by the server for this reader; the stream is checked again on every request. */
   can_open: boolean
 }
