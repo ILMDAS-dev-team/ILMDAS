@@ -5,7 +5,7 @@
  * carries a `uid` and `token`, which these calls post back to activate the account.
  */
 
-import { sendJson } from "@/lib/apiErrors"
+import { getJson, sendJson } from "@/lib/apiErrors"
 
 export type RegistrationInput = {
   username: string
@@ -28,10 +28,24 @@ export type StaffAccount = {
   id: number
   username: string
   email: string
+  first_name?: string
+  last_name?: string
   status: string
   roles: { code: string; name: string }[]
+  created_at?: string
   /** False when the account was created but the invite email could not be sent. Not always present in list views. */
   email_sent?: boolean
+}
+
+export type StaffProfileInput = {
+  first_name: string
+  last_name: string
+  email: string
+}
+
+export type StatusChangeResponse = {
+  detail: string
+  status: string
 }
 
 type DetailResponse = { detail: string }
@@ -77,5 +91,30 @@ export function resendStaffInvite(userId: number): Promise<DetailResponse> {
 
 /** List all staff accounts (system administrators only). */
 export function fetchStaffAccounts(): Promise<StaffAccount[]> {
-  return sendJson("/api/v1/users/", undefined, "Could not load staff accounts.")
+  return getJson("/api/v1/users/", "Could not load staff accounts.")
+}
+
+/** Update the editable profile fields of an existing staff account. */
+export function updateStaffProfile(
+  userId: number,
+  input: StaffProfileInput
+): Promise<StaffAccount> {
+  return sendJson(
+    `/api/v1/users/${userId}/`,
+    input,
+    "The staff profile could not be updated.",
+    "PATCH"
+  )
+}
+
+/**
+ * Remove a staff account from the workspace. This follows the existing soft-deletion
+ * policy: the account is deactivated, its sessions end, but the record is kept.
+ */
+export function deactivateStaffAccount(userId: number): Promise<StatusChangeResponse> {
+  return sendJson(
+    `/api/v1/auth/status/${userId}/`,
+    { action: "deactivate" },
+    "The staff account could not be removed."
+  )
 }

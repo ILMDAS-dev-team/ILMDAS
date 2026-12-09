@@ -57,6 +57,7 @@ from apps.accounts.serializers import (
     RoleSerializer,
     StaffAccountCreateSerializer,
     StaffAccountSerializer,
+    StaffAccountUpdateSerializer,
     UserProfileSerializer,
     UserSummarySerializer,
     check_password_strength,
@@ -113,6 +114,49 @@ class UserListView(APIView):
         users = User.objects.all().order_by("username")
         serializer = StaffAccountSerializer(users, many=True, context={"request": request})
         return Response(serializer.data)
+
+
+class StaffAccountDetailView(APIView):
+    """Read or edit an existing staff account's profile. System Administrator only.
+
+    Only the supported profile fields can change; username, roles and status each
+    have their own workflow. Changes are audited so the account history is complete.
+    """
+
+    permission_classes = [IsAuthenticated, HasRole]
+    required_role = ROLE_SYSTEM_ADMINISTRATOR
+
+    def get(self, request, user_id):
+        target_user = get_object_or_404(User, pk=user_id)
+        serializer = StaffAccountSerializer(target_user, context={"request": request})
+        return Response(serializer.data)
+
+    def patch(self, request, user_id):
+        target_user = get_object_or_404(User, pk=user_id)
+        serializer = StaffAccountUpdateSerializer(
+            target_user,
+            data=request.data,
+            partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+
+        changed_fields = sorted(serializer.validated_data)
+        with transaction.atomic():
+            serializer.save()
+            record_audit_event(
+                action="account.staff.updated",
+                actor=request.user,
+                object_type="user",
+                object_id=str(target_user.id),
+                details={
+                    "target_user": target_user.username,
+                    "fields": changed_fields,
+                },
+                request=request,
+            )
+
+        body = StaffAccountSerializer(target_user, context={"request": request}).data
+        return Response(body, status=status.HTTP_200_OK)
 
 
 class CurrentUserRolesView(APIView):
@@ -468,6 +512,12 @@ class UserStatusChangeView(APIView):
 
             previous_status = target_user.status
             desired_status = STATUS_ACTION_RESULT[action]
+
+            # An administrator cannot lock themselves out of the workspace they are
+            # using. Removing one's own account is always refused, even when another
+            # administrator could restore it later.
+            if action in DISABLING_ACTIONS and target_user.pk == request.user.pk:
+                raise Conflict("You cannot deactivate or suspend your own account.")
 
             if action == "activate" and previous_status not in ACTIVATABLE_STATUSES:
                 raise Conflict("Only a suspended or deactivated account can be activated.")
