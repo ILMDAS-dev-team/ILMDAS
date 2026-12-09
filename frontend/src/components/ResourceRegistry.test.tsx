@@ -16,6 +16,19 @@ jest.mock("@/lib/catalogue", () => ({
   removeResourceAsset: jest.fn(),
 }))
 
+jest.mock("@/lib/archive", () => ({
+  ...jest.requireActual("@/lib/archive"),
+  fetchObjects: jest.fn(),
+  registerObject: jest.fn(),
+  uploadObjectFile: jest.fn(),
+  deleteObject: jest.fn(),
+}))
+
+let roles: string[] = ["digital_archivist"]
+jest.mock("@/context/AuthContext", () => ({
+  useOptionalAuth: () => ({ hasRole: (role: string) => roles.includes(role) }),
+}))
+
 import {
   createResource,
   fetchCatalogueMetadata,
@@ -27,6 +40,13 @@ import {
   updateResource,
   uploadResourceAsset,
 } from "@/lib/catalogue"
+import {
+  deleteObject,
+  fetchObjects,
+  registerObject,
+  uploadObjectFile,
+  type DigitalObject,
+} from "@/lib/archive"
 
 const resource: Resource = {
   id: 7,
@@ -47,9 +67,6 @@ const resource: Resource = {
   description: "",
   has_cover: false,
   has_file: false,
-  file_name: "",
-  file_size: 0,
-  file_uploaded_at: null,
   status: "draft",
   status_label: "Draft",
   published_at: null,
@@ -75,6 +92,8 @@ const published: Resource = {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  roles = ["digital_archivist"]
+  ;(fetchObjects as jest.Mock).mockResolvedValue([])
   ;(fetchResources as jest.Mock).mockResolvedValue([])
   ;(fetchCatalogueMetadata as jest.Mock).mockResolvedValue(DEFAULT_METADATA)
 })
@@ -341,31 +360,116 @@ test("the description is saved with the record and limited to 2000 characters", 
   )
 })
 
-test("a saved e-book takes a cover and a PDF, each stored at once", async () => {
+const pdfObject: DigitalObject = {
+  id: 31,
+  identifier: "DO-0000000000000031",
+  resource: 7,
+  resource_identifier: "RES-abc123",
+  kind: "pdf",
+  kind_label: "PDF document",
+  role: "access",
+  label: "",
+  sequence: 1,
+  file_name: "water.pdf",
+  mime: "application/pdf",
+  size: 2 * 1024 * 1024,
+  sha256: "ab".repeat(32),
+  uploaded_at: "2026-12-01T10:00:00Z",
+  status: "complete",
+  status_label: "Complete",
+  failure_reason: "",
+  duration_seconds: null,
+  access_level: "",
+  effective_access_level: "public",
+  rights_statement: "",
+  attribution: "",
+  source_url: "",
+  fixity_ok: true,
+  is_deliverable: true,
+}
+
+test("a saved record takes a cover, stored at once", async () => {
   ;(fetchResources as jest.Mock).mockResolvedValue([resource])
   ;(fetchResource as jest.Mock).mockResolvedValue(resource)
-  ;(uploadResourceAsset as jest.Mock).mockResolvedValue({
-    ...resource,
-    has_file: true,
-    file_name: "water.pdf",
-    file_size: 2 * 1024 * 1024,
-  })
+  ;(uploadResourceAsset as jest.Mock).mockResolvedValue({ ...resource, has_cover: true })
   ;(removeResourceAsset as jest.Mock).mockResolvedValue(resource)
   render(<ResourceRegistry />)
 
-  const card = within(screen.getByRole("region", { name: "Cover and e-book file" }))
+  const card = within(screen.getByRole("region", { name: "Cover and digital files" }))
   expect(card.getByText(/Save the record first/)).toBeInTheDocument()
 
   fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
-  expect(await card.findByRole("button", { name: "Upload PDF" })).toBeInTheDocument()
+  const cover = new File(["png"], "cover.png", { type: "image/png" })
+  fireEvent.change(await card.findByLabelText("Cover image file"), { target: { files: [cover] } })
+  await waitFor(() => expect(uploadResourceAsset).toHaveBeenCalledWith(7, "cover", cover))
+  expect(await card.findByRole("status")).toHaveTextContent("Cover saved.")
+
+  fireEvent.click(card.getByRole("button", { name: "Remove cover" }))
+  await waitFor(() => expect(removeResourceAsset).toHaveBeenCalledWith(7, "cover"))
+})
+
+test("an archivist registers and uploads a digital file, then removes it", async () => {
+  ;(fetchResources as jest.Mock).mockResolvedValue([resource])
+  ;(fetchResource as jest.Mock).mockResolvedValue(resource)
+  ;(registerObject as jest.Mock).mockResolvedValue({ ...pdfObject, status: "pending" })
+  ;(uploadObjectFile as jest.Mock).mockResolvedValue(pdfObject)
+  ;(deleteObject as jest.Mock).mockResolvedValue(undefined)
+  render(<ResourceRegistry />)
+
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+  const card = within(screen.getByRole("region", { name: "Cover and digital files" }))
+  expect(await card.findByText(/No digital files yet/)).toBeInTheDocument()
+  expect(card.getByLabelText("File type")).toHaveValue("pdf") // the e-book default
+
+  ;(fetchObjects as jest.Mock).mockResolvedValue([pdfObject])
   const pdf = new File(["%PDF-1.4"], "water.pdf", { type: "application/pdf" })
-  fireEvent.change(card.getByLabelText("E-book PDF file"), { target: { files: [pdf] } })
+  fireEvent.change(card.getByLabelText("Digital file"), { target: { files: [pdf] } })
 
-  await waitFor(() => expect(uploadResourceAsset).toHaveBeenCalledWith(7, "file", pdf))
+  await waitFor(() => expect(registerObject).toHaveBeenCalledWith(7, "pdf", ""))
+  expect(uploadObjectFile).toHaveBeenCalledWith(31, pdf, expect.any(Function))
   expect(await card.findByText("water.pdf · 2.0 MB")).toBeInTheDocument()
-  expect(card.getByRole("status")).toHaveTextContent("E-book file saved.")
+  expect(card.getByRole("status")).toHaveTextContent("water.pdf uploaded and checksum verified.")
 
-  fireEvent.click(card.getByRole("button", { name: "Remove file" }))
-  await waitFor(() => expect(removeResourceAsset).toHaveBeenCalledWith(7, "file"))
-  expect(await card.findByRole("button", { name: "Upload PDF" })).toBeInTheDocument()
+  fireEvent.click(card.getByRole("button", { name: "Remove PDF document" }))
+  await waitFor(() => expect(deleteObject).toHaveBeenCalledWith(31))
+  expect(await card.findByText(/No digital files yet/)).toBeInTheDocument()
+})
+
+test("a failed upload shows its reason and is retried on the same object", async () => {
+  const failed = {
+    ...pdfObject,
+    status: "failed" as const,
+    status_label: "Failed",
+    failure_reason: "Checksum mismatch.",
+    file_name: "",
+  }
+  ;(fetchResources as jest.Mock).mockResolvedValue([resource])
+  ;(fetchResource as jest.Mock).mockResolvedValue(resource)
+  ;(fetchObjects as jest.Mock).mockResolvedValue([failed])
+  ;(uploadObjectFile as jest.Mock).mockResolvedValue(pdfObject)
+  render(<ResourceRegistry />)
+
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+  const card = within(screen.getByRole("region", { name: "Cover and digital files" }))
+  expect(await card.findByText("Checksum mismatch.")).toBeInTheDocument()
+  fireEvent.click(card.getByRole("button", { name: "Retry upload" }))
+  const pdf = new File(["%PDF-1.4"], "water.pdf", { type: "application/pdf" })
+  fireEvent.change(card.getByLabelText("Digital file"), { target: { files: [pdf] } })
+  await waitFor(() => expect(uploadObjectFile).toHaveBeenCalledWith(31, pdf, expect.any(Function)))
+  expect(registerObject).not.toHaveBeenCalled()
+})
+
+test("a librarian sees the files but cannot add or remove them", async () => {
+  roles = ["librarian"]
+  ;(fetchResources as jest.Mock).mockResolvedValue([resource])
+  ;(fetchResource as jest.Mock).mockResolvedValue(resource)
+  ;(fetchObjects as jest.Mock).mockResolvedValue([pdfObject])
+  render(<ResourceRegistry />)
+
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+  const card = within(screen.getByRole("region", { name: "Cover and digital files" }))
+  expect(await card.findByText("water.pdf · 2.0 MB")).toBeInTheDocument()
+  expect(card.getByText("Only Digital Archivists can add or replace files.")).toBeInTheDocument()
+  expect(card.queryByRole("button", { name: "Add file" })).not.toBeInTheDocument()
+  expect(card.queryByRole("button", { name: /^Remove PDF/ })).not.toBeInTheDocument()
 })

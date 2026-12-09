@@ -6,6 +6,9 @@ from typing import Any
 
 from rest_framework import serializers
 
+from apps.archive.models import deliverable
+from apps.archive.serializers import PublicMediaSerializer
+
 # Imported by name: these serializers have a field called "access".
 from .access import AccessDecision, access_payload, decide
 from .models import Resource
@@ -48,9 +51,6 @@ class ResourceSerializer(serializers.ModelSerializer):
             "description",
             "has_cover",
             "has_file",
-            "file_name",
-            "file_size",
-            "file_uploaded_at",
             "status",
             "status_label",
             "published_at",
@@ -67,9 +67,6 @@ class ResourceSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = [
-            "file_name",
-            "file_size",
-            "file_uploaded_at",
             "id",
             "identifier",
             "resource_type_label",
@@ -163,8 +160,8 @@ class PublicItemSerializer(serializers.ModelSerializer):
         return obj.publication_date[:4]
 
     def get_has_file(self, obj: Resource) -> bool:
-        # A file is only offered for types that are read online (e-books, for now).
-        return obj.has_file and obj.resource_type == Resource.ResourceType.EBOOK
+        """Whether the record has a file to read, watch, listen to or view."""
+        return obj.has_file
 
     def get_has_cover(self, obj: Resource) -> bool:
         return obj.has_cover
@@ -178,11 +175,46 @@ class PublicItemSerializer(serializers.ModelSerializer):
 
 
 class PublicItemDetailSerializer(PublicItemSerializer):
-    """One record, with its description and the full access answer (plans that open it)."""
+    """One record, with its description, the full access answer (plans that open it),
+    its playable files and its physical copies.
+    """
+
+    media = serializers.SerializerMethodField()
+    copies = serializers.SerializerMethodField()
 
     class Meta(PublicItemSerializer.Meta):
-        fields = [*PublicItemSerializer.Meta.fields, "description"]
+        fields = [*PublicItemSerializer.Meta.fields, "description", "media", "copies"]
         read_only_fields = fields
 
     def get_access(self, obj: Resource) -> dict[str, Any]:
         return access_payload(obj, self._decision(obj))
+
+    def get_media(self, obj: Resource) -> list[dict[str, Any]]:
+        """Complete access copies only; masters and unfinished uploads are never listed.
+
+        Each says whether this reader may open it: an object may be stricter than its
+        record (ILMDAS-61).
+        """
+        reader = self.context["reader"]
+        items = []
+        for media in deliverable(obj.digital_objects.all()):
+            data = PublicMediaSerializer(media).data
+            data["can_open"] = decide(reader, obj, media.access_level or None).allowed
+            items.append(data)
+        return items
+
+    def get_copies(self, obj: Resource) -> list[dict[str, Any]]:
+        """Physical copies. The shelf location is only for readers allowed to see the
+        record's content (ILMDAS-154); everyone sees whether a copy is available.
+        """
+        show_location = self._decision(obj).allowed
+        return [
+            {
+                "call_number": copy.call_number,
+                "location": copy.location if show_location else "",
+                "status": copy.status,
+                "status_label": copy.get_status_display(),
+                "loanable": copy.loanable,
+            }
+            for copy in obj.copies.all()
+        ]

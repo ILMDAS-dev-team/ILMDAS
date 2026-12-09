@@ -178,22 +178,22 @@ def test_bad_filters_answer_400_in_the_standard_error_shape(api_client, params):
 
 
 @pytest.mark.django_db
-def test_lists_in_numbered_pages_of_twelve(api_client):
-    for index in range(14):
+def test_lists_in_numbered_pages_of_twenty_four(api_client):
+    for index in range(26):
         _resource(f"Book {index:02d}", days_ago=index)
 
     first = api_client.get(ITEMS).data
     assert {
         k: first[k] for k in ("count", "page", "total_pages", "page_size", "next", "previous")
     } == {
-        "count": 14,
+        "count": 26,
         "page": 1,
         "total_pages": 2,
-        "page_size": 12,
+        "page_size": 24,
         "next": 2,
         "previous": None,
     }
-    assert len(first["results"]) == 12
+    assert len(first["results"]) == 24
     second = api_client.get(ITEMS, {"page": 2}).data
     assert (len(second["results"]), second["next"], second["previous"]) == (2, None, 1)
     assert api_client.get(ITEMS, {"page": 3}).status_code == 404
@@ -239,7 +239,7 @@ def test_items_show_public_fields_only(api_client):
     }
     assert item["publication_year"] == "2019"
     detail = api_client.get(f"{ITEMS}{book.pk}/").data
-    assert set(detail) == {*item, "description"}
+    assert set(detail) == {*item, "description", "media", "copies"}
     for private in ("created_by", "updated_by", "index_status", "index_error", "status"):
         assert private not in detail
 

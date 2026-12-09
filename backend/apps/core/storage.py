@@ -5,7 +5,9 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import BinaryIO
 
 import boto3
 from botocore.client import Config
@@ -28,6 +30,29 @@ class StoredObject:
     reference: str
     checksum_sha256: str
     object_key: str
+
+
+@dataclass(frozen=True)
+class StoredFile:
+    """A streamed upload: where it went, its SHA-256 and its size in bytes."""
+
+    object_key: str
+    checksum_sha256: str
+    size: int
+
+
+CHUNK_SIZE = 64 * 1024
+
+
+def _chunks(body) -> Iterator[bytes]:
+    """Yield an S3 body in chunks, closing it at the end or when the client goes away."""
+    try:
+        yield from body.iter_chunks(CHUNK_SIZE)
+    except Exception as exc:
+        logger.error("S3 stream failed: %s", exc)
+        raise ObjectStorageError(f"Could not read object: {exc}") from exc
+    finally:
+        body.close()
 
 
 class ObjectStorage:
@@ -111,6 +136,67 @@ class ObjectStorage:
             checksum_sha256=checksum,
             object_key=object_key,
         )
+
+    def put_private_stream(
+        self, object_key: str, fileobj: BinaryIO, content_type: str = "application/octet-stream"
+    ) -> StoredFile:
+        """Store a file without loading it into memory, with its SHA-256 and size.
+
+        ``fileobj`` must be seekable (Django spools large uploads to a temporary file).
+        It is read once for the checksum and once for the (multipart) upload.
+        """
+        if self.exists(object_key):
+            raise ObjectStorageConflictError(
+                f"Object with key '{object_key}' already exists in storage."
+            )
+        digest = hashlib.sha256()
+        size = 0
+        fileobj.seek(0)
+        for chunk in iter(lambda: fileobj.read(CHUNK_SIZE), b""):
+            digest.update(chunk)
+            size += len(chunk)
+        fileobj.seek(0)
+        try:
+            self._client().upload_fileobj(
+                fileobj,
+                self.bucket,
+                object_key,
+                ExtraArgs={"ContentType": content_type, "ACL": "private"},
+            )
+        except ObjectStorageError:
+            raise
+        except Exception as exc:
+            logger.error("S3 upload failed for key %s: %s", object_key, exc)
+            raise ObjectStorageError(f"Could not store object: {exc}") from exc
+        return StoredFile(object_key=object_key, checksum_sha256=digest.hexdigest(), size=size)
+
+    def open_private_range(
+        self, object_key: str, start: int | None = None, end: int | None = None
+    ) -> Iterator[bytes]:
+        """Stream a private object, or the inclusive byte range ``start``..``end`` of it.
+
+        The caller validates the range against the stored size first. Chunks are
+        yielded as they arrive, so a large video is never held in memory.
+        """
+        client = self._client()
+        kwargs: dict[str, str] = {"Bucket": self.bucket, "Key": object_key}
+        if start is not None:
+            kwargs["Range"] = f"bytes={start}-{'' if end is None else end}"
+        try:
+            body = client.get_object(**kwargs)["Body"]
+        except Exception as exc:
+            logger.error("S3 get_object failed for key %s: %s", object_key, exc)
+            raise ObjectStorageError(f"Could not read object: {exc}") from exc
+        return _chunks(body)
+
+    def checksum_private(self, object_key: str) -> tuple[str, int]:
+        """The stored object's SHA-256 and size, read in chunks (fixity checks)."""
+        digest = hashlib.sha256()
+        size = 0
+        for chunk in self.open_private_range(object_key):
+            digest.update(chunk)
+            size += len(chunk)
+        return digest.hexdigest(), size
 
     def get_private(self, object_key: str) -> bytes:
         """Read a private object's bytes. Any failure is an ``ObjectStorageError``."""

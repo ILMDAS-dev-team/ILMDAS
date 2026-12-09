@@ -27,9 +27,16 @@ export function accessTagKey(item: Pick<CatalogueItem, "access_level" | "access"
 export function actionKey(item: CatalogueItem): string {
   if (!item.access.can_read) return "catalogue.action.view"
   if (item.resource_type === "ebook" && item.has_file) return "catalogue.action.read"
-  if (item.format === "video") return "catalogue.action.watch"
-  if (item.format === "audio") return "catalogue.action.listen"
+  if (item.format === "video" && item.has_file) return "catalogue.action.watch"
+  if (item.format === "audio" && item.has_file) return "catalogue.action.listen"
   return "catalogue.action.view"
+}
+
+/** Watch and Listen open the details page at its player. */
+export function itemHref(item: CatalogueItem): string {
+  const key = actionKey(item)
+  const toPlayer = key === "catalogue.action.watch" || key === "catalogue.action.listen"
+  return `/catalogue/${item.id}${toPlayer ? "#player" : ""}`
 }
 
 export function itemMeta(item: CatalogueItem, t: Translate): string {
@@ -57,12 +64,25 @@ export function ItemTag({
 export function ItemCover({
   item,
   large = false,
+  title,
 }: {
-  item: Pick<CatalogueItem, "id" | "format" | "has_cover">
+  item: Pick<CatalogueItem, "id" | "format" | "has_cover"> & { language?: string }
   large?: boolean
+  /** On the details page: the Figma placeholder, a beige card with the title. */
+  title?: string
 }) {
   const { t } = useLanguage()
   const src = itemCoverUrl(item)
+  if (!src && title) {
+    return (
+      <div className="catalogue-cover catalogue-cover--placeholder catalogue-cover--large">
+        <span className="catalogue-cover-kicker">{t("catalogue.detail.collection")}</span>
+        <span className="catalogue-cover-title" lang={item.language}>
+          {title}
+        </span>
+      </div>
+    )
+  }
   if (src) {
     return (
       <div
@@ -91,7 +111,7 @@ export function ItemCover({
 
 export function ItemCard({ item }: { item: CatalogueItem }) {
   const { t } = useLanguage()
-  const href = `/catalogue/${item.id}`
+  const href = itemHref(item)
   return (
     <article className="catalogue-item-card">
       <ItemCover item={item} />

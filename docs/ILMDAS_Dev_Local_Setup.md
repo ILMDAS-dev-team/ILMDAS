@@ -127,6 +127,7 @@ docker compose -f docker-compose.dev.yml exec backend python manage.py seed_demo
   `demo-research`) and three users, all with the password `Demo@ILMDAS-2026` (change it
   with `--password`):
   - `demo_librarian`: catalogue staff.
+  - `demo_archivist`: Digital Archivist. Uploads files (use this account in a live demo).
   - `demo_member`: an active History plan. History books open; Science stays locked.
   - `demo_reader`: signed in, no plan. Locked books list the plans that open them.
 - Two demo records must never appear publicly: a staff-only record and a draft.
@@ -134,10 +135,34 @@ docker compose -f docker-compose.dev.yml exec backend python manage.py seed_demo
   like a staff upload (http://localhost:9011, under `catalogue/`). E-books `DEMO-0008`
   and `DEMO-0014` stay without a file, to show "Digital copy coming soon". Without
   MinIO, run with `--no-files`.
-- Staff add a description, a cover (JPEG, PNG or WebP, up to 2 MB) and the e-book PDF
-  on the staff resource form. The PDF limit is `CATALOGUE_MAX_FILE_BYTES` (default
-  50 MB). Readers open it at `/catalogue/<id>/read`; the API checks access on every
-  open and records `catalogue.item.opened` in the audit log.
+- Printed demo books get physical copies (call number, shelf, status); the item page
+  lists them.
+- Staff add a description and a cover (JPEG, PNG or WebP, up to 2 MB) on the staff
+  resource form. Files (PDF, EPUB, video, audio, images) are **digital objects** in the
+  Archive, listed under "Digital files" on the same form. Readers open them at
+  `/catalogue/<id>/read` (PDF) or through `/api/v1/catalogue/items/<id>/media/<object>/`,
+  which supports byte ranges so players can seek. The API checks access on every request
+  and records `catalogue.item.opened` once per open.
+
+#### Who does what with files and copies
+
+A catalogue record has zero or more digital objects and zero or more physical copies
+(SRS §7.1, ILMDAS-40).
+
+| Task | Roles |
+|---|---|
+| Create, edit, publish a record and its cover | Librarian, Digital Archivist, System Administrator |
+| Register a digital object and upload its file | Digital Archivist, System Administrator (ILMDAS-56) |
+| See a record's digital files | Librarian, Digital Archivist, System Administrator |
+| Add a physical copy (barcode, call number, shelf) | Librarian, System Administrator (Django admin for now) |
+| Open or stream a file | Decided per request from the access level and the reader's plan (ILMDAS-61) |
+
+Upload limits per kind, overridable in the environment: `ARCHIVE_MAX_BYTES_DOCUMENT`
+(100 MB), `ARCHIVE_MAX_BYTES_IMAGE` (200 MB), `ARCHIVE_MAX_BYTES_AUDIO` (300 MB),
+`ARCHIVE_MAX_BYTES_VIDEO` (1 GB). In production the reverse proxy's request body limit
+must allow the largest one. The backend now needs `mutagen` (read audio and video
+length): rebuild the image after pulling (`docker compose -f docker-compose.dev.yml
+build backend`).
 
 To show the catalogue without a backend, start the frontend with
 `NEXT_PUBLIC_CATALOGUE_SOURCE=sample`. It then reads built-in sample data and shows a

@@ -6,7 +6,8 @@ import { CatalogueFilterBar } from "@/components/CatalogueFilterBar"
 import { CatalogueResults, type ResultsState } from "@/components/CatalogueResults"
 import { CategoryGrid } from "@/components/CategoryGrid"
 import { FormatTabs } from "@/components/FormatTabs"
-import { ItemCover, ItemTag, itemMeta } from "@/components/ItemCard"
+import { ItemCover, ItemTag, itemHref, itemMeta } from "@/components/ItemCard"
+import { MediaPlayer } from "@/components/MediaPlayer"
 import { MembershipBanner } from "@/components/MembershipBanner"
 import { SearchBar } from "@/components/SearchBar"
 import { useLanguage } from "@/context/LanguageContext"
@@ -15,12 +16,15 @@ import {
   CATALOGUE_SOURCE,
   catalogueQueryString,
   fetchFacets,
+  fetchItem,
   fetchItems,
   fill,
   hasActiveFilters,
+  playableMedia,
   type CatalogueFacets,
   type CatalogueFilters,
   type CatalogueItem,
+  type CatalogueItemDetail,
 } from "@/lib/publicCatalogue"
 
 /** Reasons a plan would fix: worth showing the membership banner for. */
@@ -34,17 +38,43 @@ export function SampleDataNotice() {
 
 function FeaturedItem({ item }: { item: CatalogueItem }) {
   const { t } = useLanguage()
+  const [detail, setDetail] = useState<CatalogueItemDetail | null>(null)
+
+  // The list has no file details: load them to play the real recording here.
+  useEffect(() => {
+    let current = true
+    setDetail(null)
+    if (!item.has_file) return
+    fetchItem(item.id)
+      .then((loaded) => {
+        if (current) setDetail(loaded)
+      })
+      .catch(() => {
+        // The cover and the link to the details page still work.
+      })
+    return () => {
+      current = false
+    }
+  }, [item.id, item.has_file])
+
+  const playable = detail ? playableMedia(detail) : []
   return (
     <aside className="catalogue-featured" aria-labelledby="catalogue-featured-title">
       <div className="catalogue-featured-player">
-        <ItemCover item={item} large />
-        <span>{t("catalogue.previewSoon")}</span>
+        {detail && playable.length > 0 ? (
+          <MediaPlayer item={detail} media={playable} compact />
+        ) : (
+          <>
+            <ItemCover item={item} large />
+            {item.has_file ? null : <span>{t("catalogue.previewSoon")}</span>}
+          </>
+        )}
       </div>
       <div>
         <span className="section-kicker">{t("catalogue.featured")}</span>
         <ItemTag item={item} />
         <h2 id="catalogue-featured-title" lang={item.language}>
-          <Link href={`/catalogue/${item.id}`}>{item.title}</Link>
+          <Link href={itemHref(item)}>{item.title}</Link>
         </h2>
         <p>{itemMeta(item, t)}</p>
       </div>

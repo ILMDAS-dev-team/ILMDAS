@@ -6,7 +6,13 @@ import { AccessPanel } from "@/components/AccessPanel"
 import { SampleDataNotice } from "@/components/CatalogueBrowser"
 import { useLanguage } from "@/context/LanguageContext"
 import { ApiRequestError } from "@/lib/apiErrors"
-import { fetchItem, fill, itemReadUrl, type CatalogueItemDetail } from "@/lib/publicCatalogue"
+import {
+  canReadPdf,
+  fetchItem,
+  fill,
+  itemReadUrl,
+  type CatalogueItemDetail,
+} from "@/lib/publicCatalogue"
 
 type State =
   | { status: "loading" }
@@ -16,7 +22,7 @@ type State =
 
 /** Whether this reader can open the item's file here. The API checks again on every open. */
 export function canOpenOnline(item: CatalogueItemDetail): boolean {
-  return item.resource_type === "ebook" && item.has_file && item.access.can_read
+  return canReadPdf(item)
 }
 
 /**

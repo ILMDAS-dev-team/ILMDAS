@@ -8,12 +8,14 @@ matched on their ``DEMO-*`` identifiers and updated in place.
     python manage.py seed_demo_catalogue --reset          # delete DEMO-* records first
     python manage.py seed_demo_catalogue --no-files       # skip covers and PDFs (no MinIO)
 
-Most demo e-books get a small generated PDF and many get a cover, stored in object
-storage like an upload. A few are left without, to show "Digital copy coming soon" and
-the cover placeholder.
+Most demo e-books get a small generated PDF, stored as a digital object like an
+archivist's upload, and many get a cover. A few are left without, to show "Digital copy
+coming soon" and the cover placeholder. The printed books get physical copies with call
+numbers and shelf locations.
 
 Demo users (password from --password, default below):
 - demo_librarian: catalogue staff; approves the demo membership.
+- demo_archivist: digital archivist; the only demo user who may upload files.
 - demo_member: an active "Demo: History" plan. History opens; Science stays locked.
 - demo_reader: signed in, no plan. Sees the plans that would open a book.
 """
@@ -32,10 +34,13 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
-from apps.accounts.constants import ROLE_LIBRARIAN
+from apps.accounts.constants import ROLE_DIGITAL_ARCHIVIST, ROLE_LIBRARIAN
 from apps.accounts.models import Role, User, UserRole, seed_roles
+from apps.archive import services as archive
+from apps.archive.models import DigitalObject
 from apps.catalogue import services as catalogue
 from apps.catalogue.models import Resource
+from apps.circulation.models import PhysicalItem
 from apps.core.exceptions import ServiceUnavailable
 from apps.membership import services as membership
 from apps.membership.models import MemberCategory, MembershipPlan
@@ -95,6 +100,14 @@ RECORDS: list[tuple[str, str, str, str, str, str, str, str]] = [
 # a file ("Digital copy coming soon"); the rest of the covers stay as placeholders.
 WITH_FILE = {1, 2, 3, 4, 5, 6, 7, 11, 12, 13}
 WITH_COVER = {1, 2, 4, 6, 7, 8, 9, 12, 20, 23}
+
+# Printed books (rows 9 and 10): physical copies with call numbers, shelves and statuses.
+# row, barcode suffix, call number, room, shelf, status
+COPIES = [
+    (9, "C1", "892.81 HAD", "Main reading room", "Shelf A-12", PhysicalItem.Status.AVAILABLE),
+    (9, "C2", "892.81 HAD", "Main reading room", "Shelf A-12", PhysicalItem.Status.ON_LOAN),
+    (10, "C1", "823.914 ACH", "Main reading room", "Shelf B-03", PhysicalItem.Status.AVAILABLE),
+]
 
 COVER_COLOURS: dict[str, tuple[int, int, int]] = {
     C.HISTORY: (10, 69, 58),
@@ -202,6 +215,9 @@ class Command(BaseCommand):
 
         with transaction.atomic():
             if options["reset"]:
+                demo = {"resource__identifier__startswith": DEMO_PREFIX}
+                DigitalObject.objects.filter(**demo).delete()
+                PhysicalItem.objects.filter(**demo).delete()
                 deleted, _ = Resource.objects.filter(identifier__startswith=DEMO_PREFIX).delete()
                 self.stdout.write(f"Deleted {deleted} demo records.")
 
@@ -209,6 +225,7 @@ class Command(BaseCommand):
             if options["with_accounts"]:
                 librarian = self._accounts(options["password"])
             created = self._records(librarian)
+            self._copies(librarian)
 
         if not options["no_files"]:
             self._files(librarian)
@@ -217,7 +234,8 @@ class Command(BaseCommand):
         )
         if options["with_accounts"]:
             self.stdout.write(
-                "Sign in as demo_member, demo_reader or demo_librarian with the demo password."
+                "Sign in as demo_member, demo_reader, demo_librarian or demo_archivist "
+                "with the demo password."
             )
 
     def _total(self) -> int:
@@ -258,8 +276,26 @@ class Command(BaseCommand):
             created += was_created
         return created
 
+    def _copies(self, librarian: User | None) -> None:
+        for row, suffix, call_number, room, shelf, status in COPIES:
+            PhysicalItem.objects.update_or_create(
+                barcode=f"{DEMO_PREFIX}{row:04d}-{suffix}",
+                defaults={
+                    "resource": Resource.objects.get(identifier=f"{DEMO_PREFIX}{row:04d}"),
+                    "call_number": call_number,
+                    "location_room": room,
+                    "location_shelf": shelf,
+                    "status": status,
+                    "created_by": librarian,
+                },
+            )
+
     def _files(self, librarian: User | None) -> None:
-        """Covers and PDFs for the chosen rows, stored like staff uploads. Kept on re-runs."""
+        """Covers and PDFs for the chosen rows, stored like staff uploads. Kept on re-runs.
+
+        PDFs are digital objects uploaded as the demo archivist when there is one.
+        """
+        uploader = User.objects.filter(username="demo_archivist").first() or librarian
         added = 0
         for index in sorted(WITH_FILE | WITH_COVER):
             resource = Resource.objects.get(identifier=f"{DEMO_PREFIX}{index:04d}")
@@ -267,7 +303,14 @@ class Command(BaseCommand):
                 if index in WITH_FILE and not resource.has_file:
                     pdf = demo_pdf(resource.title, resource.identifier)
                     upload = SimpleUploadedFile(f"{resource.identifier}.pdf", pdf)
-                    resource = catalogue.upload_file(resource, upload, actor=librarian)
+                    # Reuse an earlier attempt that failed (storage was down), so re-runs
+                    # never pile up objects.
+                    obj = resource.digital_objects.filter(
+                        kind=DigitalObject.Kind.PDF
+                    ).first() or archive.register_object(
+                        resource, {"kind": DigitalObject.Kind.PDF}, actor=uploader
+                    )
+                    archive.upload_file(obj, upload, actor=uploader)
                     added += 1
                 if index in WITH_COVER and not resource.has_cover:
                     png = demo_cover(COVER_COLOURS.get(resource.category, (82, 104, 95)))
@@ -317,6 +360,7 @@ class Command(BaseCommand):
             )
 
         librarian = self._user("demo_librarian", "Demo", "Librarian", password, ROLE_LIBRARIAN)
+        self._user("demo_archivist", "Demo", "Archivist", password, ROLE_DIGITAL_ARCHIVIST)
         member = self._user("demo_member", "Demo", "Member", password)
         self._user("demo_reader", "Demo", "Reader", password)
 

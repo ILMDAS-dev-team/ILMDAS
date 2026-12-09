@@ -1,4 +1,7 @@
-"""Covers, descriptions and reading e-books online (ILMDAS-55)."""
+"""Covers, descriptions and reading e-books online (ILMDAS-55).
+
+A record's files are digital objects (apps.archive); their upload is tested there.
+"""
 
 from __future__ import annotations
 
@@ -6,15 +9,14 @@ from decimal import Decimal
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import override_settings
 from django.utils import timezone
 
 from apps.accounts.constants import ROLE_LIBRARIAN
 from apps.accounts.testing import make_user
+from apps.archive.models import DigitalObject
+from apps.archive.testing import FakeStorage, make_object, use_fake_storage
 from apps.audit.models import AuditRecord
-from apps.catalogue import services
 from apps.catalogue.models import Resource
-from apps.core.storage import ObjectStorageError, StoredObject
 from apps.membership import services as membership
 from apps.membership.testing import make_plan
 
@@ -25,39 +27,9 @@ WEBP = b"RIFF\x10\x00\x00\x00WEBPVP8 " + b"\x00" * 8
 _counter = iter(range(1, 100_000))
 
 
-class FakeStorage:
-    """Stands in for ObjectStorage so tests don't need S3."""
-
-    bodies: dict[str, bytes] = {}
-    deleted: list[str] = []
-    fail = False
-
-    def put_private(self, object_key, body, content_type="application/octet-stream"):
-        if FakeStorage.fail:
-            raise ObjectStorageError("storage is down")
-        FakeStorage.bodies[object_key] = body
-        return StoredObject(
-            reference=f"s3://test/{object_key}", checksum_sha256="0" * 64, object_key=object_key
-        )
-
-    def get_private(self, object_key):
-        if FakeStorage.fail:
-            raise ObjectStorageError("storage is down")
-        return FakeStorage.bodies[object_key]
-
-    def delete(self, object_key):
-        if object_key:
-            FakeStorage.deleted.append(object_key)
-            FakeStorage.bodies.pop(object_key, None)
-
-
 @pytest.fixture(autouse=True)
 def fake_storage(monkeypatch):
-    FakeStorage.bodies = {}
-    FakeStorage.deleted = []
-    FakeStorage.fail = False
-    monkeypatch.setattr(services, "ObjectStorage", FakeStorage)
-    return FakeStorage
+    return use_fake_storage(monkeypatch)
 
 
 @pytest.fixture
@@ -98,13 +70,7 @@ def _upload(client, resource, kind, body, name="book.pdf"):
 
 
 def _with_file(resource: Resource) -> Resource:
-    key = f"catalogue/files/{resource.identifier}/x.pdf"
-    FakeStorage.bodies[key] = PDF
-    resource.file_object_key = key
-    resource.file_name = "The Book.pdf"
-    resource.file_mime = "application/pdf"
-    resource.file_size = len(PDF)
-    resource.save()
+    make_object(resource, PDF)
     return resource
 
 
@@ -112,7 +78,7 @@ def _read(client, resource):
     return client.get(f"/api/v1/catalogue/items/{resource.pk}/read/")
 
 
-# ---- Staff: description, cover and file ----
+# ---- Staff: description and cover ----
 
 
 @pytest.mark.django_db
@@ -167,57 +133,20 @@ def test_cover_must_be_an_image_of_at_most_2_mb(staff_client):
 
 
 @pytest.mark.django_db
-def test_staff_upload_a_pdf_replace_it_and_remove_it(staff_client):
-    book = _resource()
-    response = _upload(staff_client, book, "file", PDF, "Seenaa.pdf")
-    assert response.status_code == 200
-    assert response.data["has_file"] is True
-    assert response.data["file_name"] == "Seenaa.pdf"
-    assert response.data["file_size"] == len(PDF)
-    book.refresh_from_db()
-    first_key = book.file_object_key
-    assert first_key.startswith(f"catalogue/files/{book.identifier}/")
-    assert first_key.endswith(".pdf")
-
-    _upload(staff_client, book, "file", PDF, "Second.pdf")
-    assert FakeStorage.deleted == [first_key]
-
-    removed = staff_client.delete(f"/api/v1/catalogue/resources/{book.pk}/file/")
-    assert removed.data["has_file"] is False
-    actions = set(AuditRecord.objects.values_list("action", flat=True))
-    assert {"catalogue.resource.file_uploaded", "catalogue.resource.file_removed"} <= actions
-
-
-@pytest.mark.django_db
-def test_file_must_be_a_pdf_within_the_size_limit(staff_client):
-    book = _resource()
-    assert _upload(staff_client, book, "file", PNG, "book.pdf").status_code == 400
-    with override_settings(CATALOGUE_MAX_FILE_BYTES=10):
-        assert _upload(staff_client, book, "file", PDF).status_code == 400
-
-
-@pytest.mark.django_db
-def test_only_e_books_take_a_file(staff_client):
-    printed = _resource(resource_type=Resource.ResourceType.BOOK)
-    assert _upload(staff_client, printed, "file", PDF).status_code == 409
-
-
-@pytest.mark.django_db
-def test_storage_failure_answers_503_and_changes_nothing(staff_client):
-    book = _resource()
-    FakeStorage.fail = True
-    assert _upload(staff_client, book, "file", PDF).status_code == 503
-    book.refresh_from_db()
-    assert book.has_file is False
-
-
-@pytest.mark.django_db
-def test_only_catalogue_staff_upload(api_client):
+def test_only_catalogue_staff_upload_a_cover(api_client):
     book = _resource()
     api_client.force_authenticate(make_user("someone"))
-    assert _upload(api_client, book, "file", PDF).status_code == 403
+    assert _upload(api_client, book, "cover", PNG).status_code == 403
     api_client.force_authenticate(None)
     assert _upload(api_client, book, "cover", PNG).status_code in (401, 403)
+
+
+@pytest.mark.django_db
+def test_the_old_staff_file_endpoint_is_gone(staff_client):
+    # Files are digital objects now, uploaded by archivists in the archive API.
+    book = _resource()
+    response = staff_client.post(f"/api/v1/catalogue/resources/{book.pk}/file/", {})
+    assert response.status_code == 404
 
 
 # ---- Public: covers ----
@@ -255,7 +184,7 @@ def test_anyone_reads_an_open_access_e_book_inline(api_client):
 
     response = _read(api_client, book)
     assert response.status_code == 200
-    assert response.content == PDF
+    assert b"".join(response.streaming_content) == PDF
     assert response["Content-Type"] == "application/pdf"
     assert response["Content-Disposition"].startswith("inline")
     assert response["X-Content-Type-Options"] == "nosniff"
@@ -298,11 +227,15 @@ def test_members_only_book_follows_the_plan(api_client, librarian):
 @pytest.mark.django_db
 def test_nothing_to_read_is_404(api_client):
     no_file = _resource()
-    video = _with_file(_resource(resource_type=Resource.ResourceType.VIDEO))
     staff_only = _with_file(_resource(access_level=Resource.AccessLevel.STAFF))
-    for resource in (no_file, video, staff_only):
+    unfinished = _resource()
+    make_object(unfinished, PDF, status=DigitalObject.Status.FAILED)
+    master_only = _resource()
+    make_object(master_only, PDF, role=DigitalObject.Role.MASTER)
+    for resource in (no_file, staff_only, unfinished, master_only):
         assert _read(api_client, resource).status_code == 404
-    assert api_client.get(f"/api/v1/catalogue/items/{video.pk}/").data["has_file"] is False
+    for resource in (no_file, unfinished, master_only):
+        assert api_client.get(f"/api/v1/catalogue/items/{resource.pk}/").data["has_file"] is False
 
 
 @pytest.mark.django_db

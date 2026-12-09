@@ -36,16 +36,11 @@ test("the Books tab shows its hero, tabs, subjects, results and pages", async ()
   // The search keeps the tab.
   expect(document.querySelector('form[role="search"] input[name="format"]')).toHaveValue("books")
 
-  expect(await screen.findByText("14 items · Page 1 of 2")).toHaveAttribute("role", "status")
-  expect(screen.getAllByRole("article")).toHaveLength(12)
+  expect(await screen.findByText("14 items")).toHaveAttribute("role", "status")
+  expect(screen.getAllByRole("article")).toHaveLength(14)
   expect(screen.getByRole("link", { name: "The Gadaa System Explained" })).toHaveAttribute(
     "href",
     "/catalogue/2"
-  )
-  const pages = screen.getByRole("navigation", { name: "Pages" })
-  expect(within(pages).getByRole("link", { name: "Next" })).toHaveAttribute(
-    "href",
-    "/catalogue?format=books&page=2"
   )
 
   const subjects = screen.getByRole("region", { name: "Browse by subject" })

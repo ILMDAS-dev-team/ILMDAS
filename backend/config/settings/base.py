@@ -66,6 +66,9 @@ AUTH_PASSWORD_VALIDATORS = [
 DATA_UPLOAD_MAX_MEMORY_SIZE = (
     20 * 1024 * 1024
 )  # 20 MB ceiling to accommodate base64 payload overhead (SEC-09)
+# Uploads larger than this are spooled to a temporary file instead of memory, so a
+# video upload never sits in RAM (archive digital objects, ILMDAS-57).
+FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
 
 ELASTICSEARCH_URL = os.environ.get("ELASTICSEARCH_URL", "")
 ELASTICSEARCH_INDEX = os.environ.get("ELASTICSEARCH_INDEX", "ilmdas-catalogue")
@@ -166,12 +169,20 @@ REST_FRAMEWORK = {
         # Public catalogue browsing (apps.catalogue.throttling): several requests a page.
         "catalogue_browse": "120/minute",
         "catalogue_browse_user": "240/minute",
+        # Playing audio or video asks for the file in parts (one request per seek).
+        "catalogue_media": "600/minute",
+        "catalogue_media_user": "1200/minute",
     },
 }
 
-# Largest e-book file staff may upload to the catalogue (ILMDAS-55), in bytes. The reader
-# loads the whole file, so keep it modest.
-CATALOGUE_MAX_FILE_BYTES = int(os.environ.get("CATALOGUE_MAX_FILE_BYTES") or 50 * 1024 * 1024)
+# Largest file an archivist may upload as a digital object (ILMDAS-57), in bytes, per
+# kind. Files are streamed to object storage and back, never held in memory. In
+# production the reverse proxy's request body limit must allow the largest of these.
+_MB = 1024 * 1024
+ARCHIVE_MAX_BYTES_DOCUMENT = int(os.environ.get("ARCHIVE_MAX_BYTES_DOCUMENT") or 100 * _MB)
+ARCHIVE_MAX_BYTES_IMAGE = int(os.environ.get("ARCHIVE_MAX_BYTES_IMAGE") or 200 * _MB)
+ARCHIVE_MAX_BYTES_AUDIO = int(os.environ.get("ARCHIVE_MAX_BYTES_AUDIO") or 300 * _MB)
+ARCHIVE_MAX_BYTES_VIDEO = int(os.environ.get("ARCHIVE_MAX_BYTES_VIDEO") or 1024 * _MB)
 
 # Registration and invite emails (ILMDAS-549). The provider is an open decision
 # (ILMDAS-119): Django's email backend is the adapter, so a provider only needs settings.

@@ -120,10 +120,8 @@ export type Resource = {
   access_level_label: string
   description: string
   has_cover: boolean
+  /** A complete access copy is linked in the Archive (see `@/lib/archive`). */
   has_file: boolean
-  file_name: string
-  file_size: number
-  file_uploaded_at: string | null
   status: ResourceStatus
   status_label: string
   published_at: string | null
@@ -193,11 +191,11 @@ export function retryResourceIndex(id: number): Promise<Resource> {
   )
 }
 
-// ---- Cover image and e-book file (ILMDAS-55) ----
+// ---- Cover image (ILMDAS-55). Files are digital objects: see `@/lib/archive`. ----
 
-export type ResourceUpload = "cover" | "file"
+export type ResourceUpload = "cover"
 
-/** Upload a cover (JPEG, PNG or WebP) or the e-book PDF. Multipart: the browser sets the type. */
+/** Upload a cover (JPEG, PNG or WebP). Multipart: the browser sets the type. */
 export async function uploadResourceAsset(
   id: number,
   kind: ResourceUpload,
@@ -212,10 +210,7 @@ export async function uploadResourceAsset(
     body: form,
   })
   if (!response.ok) {
-    throw await readApiError(
-      response,
-      kind === "cover" ? "The cover could not be uploaded." : "The file could not be uploaded."
-    )
+    throw await readApiError(response, "The cover could not be uploaded.")
   }
   return (await response.json()) as Resource
 }
@@ -227,10 +222,7 @@ export async function removeResourceAsset(id: number, kind: ResourceUpload): Pro
     headers: csrfHeader(csrfToken),
   })
   if (!response.ok) {
-    throw await readApiError(
-      response,
-      kind === "cover" ? "The cover could not be removed." : "The file could not be removed."
-    )
+    throw await readApiError(response, "The cover could not be removed.")
   }
   return (await response.json()) as Resource
 }

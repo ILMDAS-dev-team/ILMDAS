@@ -71,12 +71,16 @@ def reader_context(user: Any) -> ReaderContext:
     return ReaderContext(authenticated=authenticated, staff=staff, plan=plan)
 
 
-def decide(reader: ReaderContext, resource: Resource) -> AccessDecision:
-    """Whether the reader may read ``resource``, and why."""
+def decide(reader: ReaderContext, resource: Resource, level: str | None = None) -> AccessDecision:
+    """Whether the reader may read ``resource``, and why.
+
+    ``level`` overrides the record's access level, for a digital object that carries
+    its own (``DigitalObject.effective_access_level``).
+    """
     if resource.status != Resource.ResourceStatus.PUBLISHED and not reader.staff:
         return AccessDecision(False, NOT_FOUND)
 
-    level = resource.access_level
+    level = level or resource.access_level
     if level == Resource.AccessLevel.PUBLIC:
         return AccessDecision(True, PUBLIC)
     if reader.staff:
