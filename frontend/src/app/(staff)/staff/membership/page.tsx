@@ -5,6 +5,7 @@ import Link from "next/link"
 import { MaskedContact } from "@/components/MaskedContact"
 import { MemberRegistry } from "@/components/MemberRegistry"
 import { RequireRole } from "@/components/RequireRole"
+import { RichTextEditor } from "@/components/RichTextEditor"
 import { useAuth } from "@/context/AuthContext"
 import { errorFields, errorMessage, type FieldErrors } from "@/lib/apiErrors"
 import {
@@ -27,6 +28,7 @@ import {
 } from "@/lib/membership"
 import { DEFAULT_METADATA } from "@/lib/catalogue"
 import { fetchCategories, type MemberCategory } from "@/lib/referenceData"
+import { cleanRichText } from "@/lib/richText"
 import {
   hasAnyRole,
   isSystemAdministrator,
@@ -34,10 +36,38 @@ import {
   ROLE_MANAGER,
   ROLE_SYSTEM_ADMINISTRATOR,
 } from "@/lib/roles"
+import styles from "./membership.module.css"
 
 const APPROVER_ROLES = [ROLE_LIBRARIAN, ROLE_MANAGER, ROLE_SYSTEM_ADMINISTRATOR]
 const PLAN_MANAGER_ROLES = [ROLE_MANAGER, ROLE_SYSTEM_ADMINISTRATOR]
 const STATUSES = Object.keys(REQUEST_STATUS_LABELS) as RequestStatus[]
+
+function PencilIcon() {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <path d="M4 16h3.2L16 7.2 12.8 4 4 12.8V16z" strokeLinejoin="round" />
+      <path d="M11.5 5.3 14.7 8.5" />
+    </svg>
+  )
+}
+
+function TrashIcon() {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <path d="M4.5 6h11M8 6V4h4v2M6.5 6l.7 10h5.6l.7-10" strokeLinecap="round" />
+      <path d="M8.7 9v4M11.3 9v4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function RestoreIcon() {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <path d="M4.5 10a5.5 5.5 0 1 0 1.7-4" strokeLinecap="round" />
+      <path d="M4 4.5v4h4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
 
 // ---- Approval queue (ILMDAS-554) ----
 
@@ -91,7 +121,11 @@ function RequestActions({
   return (
     <div>
       {request.status === "awaiting_payment" ? (
-        <form onSubmit={onPayment} aria-label={`Record payment for ${name}`}>
+        <form
+          onSubmit={onPayment}
+          aria-label={`Record payment for ${name}`}
+          className={styles.miniForm}
+        >
           <label>
             Method
             <select
@@ -114,7 +148,7 @@ function RequestActions({
               disabled={busy}
             />
           </label>
-          <button type="submit" disabled={busy}>
+          <button type="submit" className={styles.primaryButton} disabled={busy}>
             Record payment
           </button>
         </form>
@@ -122,6 +156,7 @@ function RequestActions({
       {request.status === "awaiting_approval" ? (
         <button
           type="button"
+          className={styles.primaryButton}
           disabled={busy}
           onClick={() => void run(() => approveRequest(request.id))}
         >
@@ -129,7 +164,11 @@ function RequestActions({
         </button>
       ) : null}
       {open ? (
-        <form onSubmit={onReject} aria-label={`Reject request from ${name}`}>
+        <form
+          onSubmit={onReject}
+          aria-label={`Reject request from ${name}`}
+          className={styles.miniForm}
+        >
           <label>
             Reason
             <input
@@ -138,7 +177,7 @@ function RequestActions({
               disabled={busy}
             />
           </label>
-          <button type="submit" disabled={busy}>
+          <button type="submit" className={styles.secondaryButton} disabled={busy}>
             Reject
           </button>
         </form>
@@ -184,12 +223,13 @@ function DocumentList({
 
   return (
     <div>
-      <ul>
+      <ul className={styles.documentList}>
         {request.documents.map((document) => (
           <li key={document.id}>
             {document.original_name}{" "}
             <button
               type="button"
+              className={styles.smallButton}
               disabled={busyId === document.id}
               onClick={() => void run(document, () => openDocument(document))}
               aria-label={`Open ${document.original_name}`}
@@ -197,10 +237,11 @@ function DocumentList({
               Open
             </button>{" "}
             {document.verified_at ? (
-              <span>Verified</span>
+              <span className={styles.badge}>Verified</span>
             ) : open ? (
               <button
                 type="button"
+                className={styles.smallButton}
                 disabled={busyId === document.id}
                 onClick={() => void run(document, () => verifyDocument(document.id), true)}
                 aria-label={`Mark ${document.original_name} as verified`}
@@ -241,9 +282,10 @@ function RequestQueue() {
   }, [status, load])
 
   return (
-    <section aria-labelledby="queue-heading">
+    <section className={styles.card} aria-labelledby="queue-heading">
       <h2 id="queue-heading">Membership requests</h2>
-      <label>
+      <p>Review paid requests, approve or reject them, and check uploaded documents.</p>
+      <label className={styles.filter}>
         Status
         <select value={status} onChange={(event) => setStatus(event.target.value as RequestStatus)}>
           {STATUSES.map((value) => (
@@ -258,47 +300,49 @@ function RequestQueue() {
       {loading ? <p>Loading...</p> : null}
       {requests && !loading && requests.length === 0 ? <p>No requests with this status.</p> : null}
       {requests && !loading && requests.length > 0 ? (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Applicant</th>
-              <th scope="col">Plan</th>
-              <th scope="col">Amount</th>
-              <th scope="col">Payment</th>
-              <th scope="col">Documents</th>
-              <th scope="col">Requested</th>
-              <th scope="col">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {requests.map((request) => (
-              <tr key={request.id}>
-                <td>
-                  <MaskedContact value={request.user.first_name} />{" "}
-                  <MaskedContact value={request.user.last_name} /> ({request.user.username})
-                  <br />
-                  <MaskedContact value={request.user.email} />
-                </td>
-                <td>{request.plan.name}</td>
-                <td>
-                  {request.currency} {request.amount}
-                </td>
-                <td>
-                  {request.paid_at
-                    ? `${request.payment_method}: ${request.payment_reference}`
-                    : "Not paid"}
-                </td>
-                <td>
-                  <DocumentList request={request} onDone={() => load(status)} />
-                </td>
-                <td>{new Date(request.created_at).toLocaleDateString()}</td>
-                <td>
-                  <RequestActions request={request} onDone={() => load(status)} />
-                </td>
+        <div className={styles.tableWrap}>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Applicant</th>
+                <th scope="col">Plan</th>
+                <th scope="col">Amount</th>
+                <th scope="col">Payment</th>
+                <th scope="col">Documents</th>
+                <th scope="col">Requested</th>
+                <th scope="col">Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {requests.map((request) => (
+                <tr key={request.id}>
+                  <td>
+                    <MaskedContact value={request.user.first_name} />{" "}
+                    <MaskedContact value={request.user.last_name} /> ({request.user.username})
+                    <br />
+                    <MaskedContact value={request.user.email} />
+                  </td>
+                  <td>{request.plan.name}</td>
+                  <td>
+                    {request.currency} {request.amount}
+                  </td>
+                  <td>
+                    {request.paid_at
+                      ? `${request.payment_method}: ${request.payment_reference}`
+                      : "Not paid"}
+                  </td>
+                  <td>
+                    <DocumentList request={request} onDone={() => load(status)} />
+                  </td>
+                  <td>{new Date(request.created_at).toLocaleDateString()}</td>
+                  <td>
+                    <RequestActions request={request} onDone={() => load(status)} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : null}
     </section>
   )
@@ -357,6 +401,8 @@ function toDraft(plan: ManagedPlan): PlanDraft {
 function toInput(draft: PlanDraft): PlanInput {
   return {
     ...draft,
+    description: cleanRichText(draft.description),
+    benefits: cleanRichText(draft.benefits),
     duration_months: Number(draft.duration_months),
     loan_limit: Number(draft.loan_limit),
   }
@@ -463,91 +509,118 @@ function PlanManager() {
   }
 
   return (
-    <section aria-labelledby="plans-heading">
+    <section className={styles.card} aria-labelledby="plans-heading">
       <h2 id="plans-heading">Membership plans</h2>
+      <p>Set fees, duration and the book subjects each plan opens.</p>
       {error ? <p role="alert">{error}</p> : null}
       {plans === null && !error ? <p>Loading...</p> : null}
       {plans && plans.length > 0 ? (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Plan</th>
-              <th scope="col">Category</th>
-              <th scope="col">Price</th>
-              <th scope="col">Duration</th>
-              <th scope="col">Documents</th>
-              <th scope="col">Status</th>
-              <th scope="col">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {plans.map((plan) => (
-              <tr key={plan.id}>
-                <td>{plan.name}</td>
-                <td>{plan.category_name || plan.category}</td>
-                <td>{plan.is_free ? "Free" : plan.price_display}</td>
-                <td>{plan.duration_months} months</td>
-                <td>{plan.requires_documents ? "Required" : "Not needed"}</td>
-                <td>
-                  {!plan.is_active
-                    ? "Retired"
-                    : plan.category_is_active === false
-                      ? "Hidden: category retired"
-                      : "Active"}
-                </td>
-                <td>
-                  <button type="button" onClick={() => startEdit(plan)}>
-                    Edit
-                  </button>{" "}
-                  <button type="button" onClick={() => void toggleActive(plan)}>
-                    {plan.is_active ? "Retire" : "Reactivate"}
-                  </button>
-                </td>
+        <div className={styles.tableWrap}>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Plan</th>
+                <th scope="col">Category</th>
+                <th scope="col">Price</th>
+                <th scope="col">Duration</th>
+                <th scope="col">Documents</th>
+                <th scope="col">Status</th>
+                <th scope="col">Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {plans.map((plan) => (
+                <tr key={plan.id}>
+                  <td>{plan.name}</td>
+                  <td>{plan.category_name || plan.category}</td>
+                  <td>{plan.is_free ? "Free" : plan.price_display}</td>
+                  <td>{plan.duration_months} months</td>
+                  <td>{plan.requires_documents ? "Required" : "Not needed"}</td>
+                  <td>
+                    {!plan.is_active
+                      ? "Retired"
+                      : plan.category_is_active === false
+                        ? "Hidden: category retired"
+                        : "Active"}
+                  </td>
+                  <td>
+                    <div className={styles.actionCell}>
+                      <button
+                        type="button"
+                        className={styles.actionButton}
+                        onClick={() => startEdit(plan)}
+                      >
+                        <span className={styles.actionIcon} aria-hidden="true">
+                          <PencilIcon />
+                        </span>
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.actionButton} ${
+                          plan.is_active ? styles.actionButtonDanger : ""
+                        }`}
+                        onClick={() => void toggleActive(plan)}
+                      >
+                        <span className={styles.actionIcon} aria-hidden="true">
+                          {plan.is_active ? <TrashIcon /> : <RestoreIcon />}
+                        </span>
+                        {plan.is_active ? "Retire" : "Reactivate"}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : null}
 
-      <form onSubmit={onSave} aria-label={editingId === null ? "New plan" : "Edit plan"}>
+      <form
+        onSubmit={onSave}
+        aria-label={editingId === null ? "New plan" : "Edit plan"}
+        className={styles.form}
+      >
         <h3>{editingId === null ? "New plan" : `Edit ${draft.name}`}</h3>
-        {input("name", "Name")}
-        {input("slug", "Slug")}
-        <label>
-          Member category
-          <select
-            value={draft.category}
-            onChange={(event) => set("category", event.target.value)}
-            disabled={saving}
-            aria-invalid={fieldErrors.category ? true : undefined}
-          >
-            <option value="">Choose a category</option>
-            {draft.category && !categories.some((c) => c.code === draft.category) ? (
-              // The plan's category was retired, or the list is still loading.
-              <option value={draft.category}>{draft.category}</option>
-            ) : null}
-            {categories.map((category) => (
-              <option key={category.code} value={category.code}>
-                {category.name}
-              </option>
-            ))}
-          </select>
-          {fieldErrors.category ? <span role="alert">{fieldErrors.category}</span> : null}
-        </label>
-        {input("price", "Price")}
-        <label>
-          Currency
-          <select
-            value={draft.currency}
-            onChange={(event) => set("currency", event.target.value as "ETB" | "USD")}
-            disabled={saving}
-          >
-            <option value="ETB">ETB</option>
-            <option value="USD">USD</option>
-          </select>
-        </label>
-        {input("duration_months", "Duration (months)")}
-        {input("loan_limit", "Loan limit")}
+        <div className={styles.fieldGrid}>
+          {input("name", "Name")}
+          {input("slug", "Slug")}
+          <label>
+            Member category
+            <select
+              value={draft.category}
+              onChange={(event) => set("category", event.target.value)}
+              disabled={saving}
+              aria-invalid={fieldErrors.category ? true : undefined}
+            >
+              <option value="">Choose a category</option>
+              {draft.category && !categories.some((c) => c.code === draft.category) ? (
+                // The plan's category was retired, or the list is still loading.
+                <option value={draft.category}>{draft.category}</option>
+              ) : null}
+              {categories.map((category) => (
+                <option key={category.code} value={category.code}>
+                  {category.name}
+                </option>
+              ))}
+            </select>
+            {fieldErrors.category ? <span role="alert">{fieldErrors.category}</span> : null}
+          </label>
+          {input("price", "Price")}
+          <label>
+            Currency
+            <select
+              value={draft.currency}
+              onChange={(event) => set("currency", event.target.value as "ETB" | "USD")}
+              disabled={saving}
+            >
+              <option value="ETB">ETB</option>
+              <option value="USD">USD</option>
+            </select>
+          </label>
+          {input("duration_months", "Duration (months)")}
+          {input("loan_limit", "Loan limit")}
+        </div>
         <fieldset aria-describedby="plan-subjects-hint">
           <legend>Book subjects this plan opens</legend>
           <p id="plan-subjects-hint">
@@ -555,7 +628,7 @@ function PlanManager() {
             free for everyone.
           </p>
           {DEFAULT_METADATA.categories.map((subject) => (
-            <label key={subject.value}>
+            <label key={subject.value} className={styles.checkLabel}>
               <input
                 type="checkbox"
                 checked={draft.covered_subjects.includes(subject.value)}
@@ -569,7 +642,7 @@ function PlanManager() {
             <span role="alert">{fieldErrors.covered_subjects}</span>
           ) : null}
         </fieldset>
-        <label>
+        <label className={styles.checkLabel}>
           <input
             type="checkbox"
             checked={draft.requires_documents}
@@ -578,7 +651,7 @@ function PlanManager() {
           />
           Requires documents
         </label>
-        <label>
+        <label className={styles.checkLabel}>
           <input
             type="checkbox"
             checked={draft.restricted_archive_access}
@@ -587,30 +660,41 @@ function PlanManager() {
           />
           Restricted archive access
         </label>
-        <label>
-          Description
-          <textarea
+        <div className={styles.richField}>
+          <span className={styles.formLabel}>Description</span>
+          <RichTextEditor
+            label="Description"
+            placeholder="Describe this plan for guests…"
             value={draft.description}
-            onChange={(event) => set("description", event.target.value)}
+            onChange={(html) => set("description", html)}
             disabled={saving}
           />
-        </label>
-        <label>
-          Benefits
-          <textarea
+        </div>
+        <div className={styles.richField}>
+          <span className={styles.formLabel}>Benefits</span>
+          <RichTextEditor
+            label="Benefits"
+            placeholder="List the extra benefits of this plan…"
             value={draft.benefits}
-            onChange={(event) => set("benefits", event.target.value)}
+            onChange={(html) => set("benefits", html)}
             disabled={saving}
           />
-        </label>
-        <button type="submit" disabled={saving}>
-          {saving ? "Saving…" : "Save plan"}
-        </button>
-        {editingId !== null ? (
-          <button type="button" onClick={reset} disabled={saving}>
-            Cancel
+        </div>
+        <div className={styles.formActions}>
+          {editingId !== null ? (
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              onClick={reset}
+              disabled={saving}
+            >
+              Cancel
+            </button>
+          ) : null}
+          <button type="submit" className={styles.primaryButton} disabled={saving}>
+            {saving ? "Saving…" : "Save plan"}
           </button>
-        ) : null}
+        </div>
       </form>
     </section>
   )
@@ -619,14 +703,21 @@ function PlanManager() {
 function MembershipWorkspace() {
   const { user } = useAuth()
   return (
-    <section>
-      <h1>Membership</h1>
-      {isSystemAdministrator(user) ? (
-        <p>
-          <Link href="/staff/membership/reference-data">Manage member categories and statuses</Link>
-        </p>
-      ) : null}
-      <MemberRegistry />
+    <section className={styles.page}>
+      <header className={styles.pageHeader}>
+        <div>
+          <h1>Membership</h1>
+          <p>Manage members, approval requests and the plans guests can choose.</p>
+        </div>
+        {isSystemAdministrator(user) ? (
+          <Link href="/staff/membership/reference-data" className={styles.headerAction}>
+            Manage member categories and statuses
+          </Link>
+        ) : null}
+      </header>
+      <div className={`${styles.card} ${styles.embedded}`}>
+        <MemberRegistry />
+      </div>
       <RequestQueue />
       {hasAnyRole(user, PLAN_MANAGER_ROLES) ? <PlanManager /> : null}
     </section>

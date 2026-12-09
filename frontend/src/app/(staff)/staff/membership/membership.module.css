@@ -1,0 +1,484 @@
+/* Membership staff page (ILMDAS-553/554).
+   Mirrors the member categories and statuses staff UI: light-green cards,
+   bordered tables, consistent forms and coloured action buttons. */
+
+.page {
+  --ref-bg: #f4f7f5;
+  --ref-card: #eef7f1;
+  --ref-form-card: #f7fbf8;
+  --ref-text: #1e293b;
+  --ref-muted: #64748b;
+  --ref-green: #114b3d;
+  --ref-green-hover: #0b352b;
+  --ref-border: #d9e8de;
+  --ref-danger: #dc2626;
+  color: var(--ref-text);
+}
+
+.pageHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1.5rem;
+  margin-bottom: 2rem;
+}
+
+.pageHeader h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ref-text);
+}
+
+.pageHeader p {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--ref-muted);
+}
+
+.headerAction {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.6rem 1.1rem;
+  border: 1px solid var(--ref-green);
+  border-radius: 6px;
+  background: var(--ref-green);
+  color: #ffffff;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 1px 2px rgba(17, 75, 61, 0.18);
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    transform 0.2s;
+}
+
+.headerAction:hover {
+  border-color: var(--ref-green-hover);
+  background: var(--ref-green-hover);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.headerAction:focus-visible {
+  outline: 2px solid var(--ref-green);
+  outline-offset: 2px;
+}
+
+.card {
+  margin-bottom: 2rem;
+  padding: 2rem;
+  border: 1px solid var(--ref-border);
+  border-radius: 12px;
+  background: var(--ref-card);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.embedded {
+  overflow-x: auto;
+}
+
+.card :global(h2) {
+  margin: 0 0 0.25rem;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--ref-text);
+}
+
+.card :global(h2 + p) {
+  margin: 0 0 1.25rem;
+  color: var(--ref-muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.card :global(table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.card :global(thead th) {
+  padding: 0.75rem 1rem 0.75rem 0;
+  border-bottom: 1px solid var(--ref-border);
+  color: var(--ref-muted);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.card :global(tbody td) {
+  padding: 1rem 1rem 1rem 0;
+  border-bottom: 1px solid var(--ref-border);
+  color: var(--ref-text);
+  vertical-align: middle;
+}
+
+.card :global(tbody tr:last-child td) {
+  border-bottom: none;
+}
+
+.card :global(label) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  color: var(--ref-text);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.card :global(input:not([type="checkbox"]):not([type="radio"])),
+.card :global(select),
+.card :global(textarea) {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--ref-border);
+  border-radius: 6px;
+  outline: none;
+  background: #ffffff;
+  color: var(--ref-text);
+  font-family: inherit;
+  font-size: 0.9rem;
+  transition: border-color 0.2s;
+}
+
+.card :global(input:not([type="checkbox"]):not([type="radio"]):focus),
+.card :global(select:focus),
+.card :global(textarea:focus) {
+  border-color: var(--ref-green);
+}
+
+.card :global(input[type="checkbox"]) {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--ref-green);
+}
+
+.card :global(fieldset) {
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--ref-border);
+  border-radius: 8px;
+}
+
+.card :global(legend) {
+  padding: 0 0.35rem;
+  color: var(--ref-text);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.card :global(ul) {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.fieldGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 1rem;
+}
+
+.formLabel {
+  display: block;
+  margin-bottom: 0.5rem;
+  color: var(--ref-text);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.richField {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Main forms (plan form and embedded member form). */
+.form,
+.embedded :global(form) {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  margin-top: 1.5rem;
+  padding: 1.25rem;
+  border: 1px solid var(--ref-border);
+  border-radius: 8px;
+  background: var(--ref-form-card);
+}
+
+.form :global(label),
+.embedded :global(form) :global(label) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.form label.checkLabel,
+.embedded :global(form) label.checkLabel {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.embedded :global(form) :global(h3) {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.embedded :global(form) :global(p) {
+  margin: 0;
+  color: var(--ref-muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+/* Small nested forms in the request queue. */
+.filter {
+  max-width: 320px;
+  margin-bottom: 1rem;
+}
+
+.miniForm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+
+.miniForm :global(label) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+}
+
+.miniForm :global(input),
+.miniForm :global(select) {
+  min-width: 130px;
+  padding: 0.4rem 0.55rem;
+  font-size: 0.82rem;
+}
+
+.tableWrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.actionCell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+
+.actionButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ref-text);
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  cursor: pointer;
+  transition:
+    color 0.2s,
+    text-decoration-color 0.2s;
+}
+
+.actionButton:hover {
+  text-decoration-color: currentColor;
+}
+
+.actionButtonDanger {
+  color: var(--ref-danger);
+}
+
+.actionIcon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+}
+
+.actionIcon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.primaryButton,
+.secondaryButton,
+.dangerButton,
+.smallButton {
+  padding: 0.6rem 1.25rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    color 0.2s;
+}
+
+.primaryButton {
+  background: var(--ref-green);
+  color: #ffffff;
+}
+
+.primaryButton:hover:not(:disabled) {
+  background: var(--ref-green-hover);
+}
+
+.secondaryButton {
+  border-color: var(--ref-border);
+  background: #ffffff;
+  color: var(--ref-text);
+}
+
+.secondaryButton:hover:not(:disabled) {
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+}
+
+.dangerButton {
+  background: var(--ref-danger);
+  color: #ffffff;
+}
+
+.dangerButton:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.smallButton {
+  padding: 0.35rem 0.65rem;
+  border-color: var(--ref-border);
+  background: #ffffff;
+  color: var(--ref-text);
+  font-size: 0.8rem;
+}
+
+.smallButton:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.primaryButton:disabled,
+.secondaryButton:disabled,
+.dangerButton:disabled,
+.smallButton:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: #d9efe2;
+  color: #166534;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.documentList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.formActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  padding-top: 0.25rem;
+}
+
+/* Shared component buttons, styled from the outside so the component is untouched. */
+.embedded :global(table button) {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ref-text);
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  cursor: pointer;
+}
+
+.embedded :global(table button:hover) {
+  text-decoration-color: currentColor;
+}
+
+.embedded :global(form button[type="submit"]) {
+  align-self: flex-start;
+  padding: 0.6rem 1.25rem;
+  border: 1px solid var(--ref-green);
+  border-radius: 6px;
+  background: var(--ref-green);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.embedded :global(form button[type="submit"]:hover:not(:disabled)) {
+  background: var(--ref-green-hover);
+}
+
+.embedded :global(form button[type="button"]) {
+  align-self: flex-start;
+  padding: 0.6rem 1.25rem;
+  border: 1px solid var(--ref-border);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--ref-text);
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.embedded :global(form button[type="button"]:hover:not(:disabled)) {
+  background: #f1f5f9;
+}
+
+@media (max-width: 768px) {
+  .pageHeader {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1rem;
+  }
+
+  .headerAction {
+    align-self: flex-end;
+  }
+
+  .card {
+    padding: 1.5rem;
+  }
+
+  .card :global(table) {
+    min-width: 720px;
+  }
+}
