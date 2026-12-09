@@ -45,17 +45,25 @@ def format_of(resource_type: str) -> str | None:
     return _FORMAT_OF.get(resource_type)
 
 
+def with_has_media(queryset: QuerySet[Resource]) -> QuerySet[Resource]:
+    """Annotate ``has_media`` (a complete access copy exists) in the same query, so
+    ``Resource.has_file`` costs no query per record."""
+    files = deliverable(DigitalObject.objects.filter(resource=OuterRef("pk")))
+    return queryset.annotate(has_media=Exists(files))
+
+
 def public_queryset(format_code: str = "all") -> QuerySet[Resource]:
     """Records anyone may see in the catalogue, limited to one format tab.
 
     Each carries ``has_media``: whether it has a file the catalogue may offer (a complete
     access copy), worked out in the same query rather than once per record.
     """
-    files = deliverable(DigitalObject.objects.filter(resource=OuterRef("pk")))
-    queryset = Resource.objects.filter(
-        status=Resource.ResourceStatus.PUBLISHED,
-        access_level__in=PUBLIC_ACCESS_LEVELS,
-    ).annotate(has_media=Exists(files))
+    queryset = with_has_media(
+        Resource.objects.filter(
+            status=Resource.ResourceStatus.PUBLISHED,
+            access_level__in=PUBLIC_ACCESS_LEVELS,
+        )
+    )
     if format_code != "all":
         queryset = queryset.filter(resource_type__in=FORMAT_TYPES[format_code])
     return queryset

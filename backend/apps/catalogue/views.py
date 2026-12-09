@@ -29,7 +29,7 @@ from apps.core.pagination import NumberedPagination
 from . import access, services
 from .constants import CATALOGUE_MANAGER_ROLES
 from .models import Resource
-from .public import FORMATS, format_of, public_queryset
+from .public import FORMATS, format_of, public_queryset, with_has_media
 from .serializers import (
     CatalogueQuerySerializer,
     PublicItemDetailSerializer,
@@ -78,7 +78,7 @@ class ResourceViewSet(
     client. Resources are edited, not deleted, so an identifier is never reused.
     """
 
-    queryset = Resource.objects.select_related("created_by", "updated_by").all()
+    queryset = with_has_media(Resource.objects.select_related("created_by", "updated_by"))
     serializer_class = ResourceSerializer
     permission_classes = [IsAuthenticated, HasRole]
     required_roles = CATALOGUE_MANAGER_ROLES
@@ -291,8 +291,9 @@ class PublicCatalogueViewSet(
                 raise NotAuthenticated()
             raise PermissionDenied("Your membership does not include this item.")
         range_header = request.headers.get("Range", "")
-        response = delivery.stream_response(obj, range_header)
-        if response.status_code < 400 and delivery.wants_start(range_header):
+        head = request.method == "HEAD"
+        response = delivery.stream_response(obj, range_header, head=head)
+        if not head and response.status_code < 400 and delivery.wants_start(range_header):
             record_audit_event(
                 action="catalogue.item.opened",
                 object_type="Resource",
@@ -304,13 +305,24 @@ class PublicCatalogueViewSet(
 
     @action(detail=True, methods=["get"], url_path="read", throttle_classes=MEDIA_THROTTLES)
     def read(self, request, pk=None):
-        """The record's first PDF, for the e-book reader (ILMDAS-55)."""
+        """The first PDF this reader may open, for the e-book reader (ILMDAS-55).
+
+        The same rule as ``media[].can_open`` in the detail, so "Read online" opens the
+        file it promised. When none may be opened, the first PDF gives the refusal.
+        """
         resource = self.get_object()
-        obj = (
-            deliverable(resource.digital_objects.all()).filter(kind=DigitalObject.Kind.PDF).first()
-        )
-        if obj is None:
+        pdfs = list(deliverable(resource.digital_objects.all()).filter(kind=DigitalObject.Kind.PDF))
+        if not pdfs:
             raise Http404
+        reader = access.reader_context(request.user)
+        obj = next(
+            (
+                pdf
+                for pdf in pdfs
+                if access.decide(reader, resource, pdf.access_level or None).allowed
+            ),
+            pdfs[0],
+        )
         return self._open(request, resource, obj)
 
     @action(

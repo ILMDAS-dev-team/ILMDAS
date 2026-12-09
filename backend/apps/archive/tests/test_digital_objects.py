@@ -353,3 +353,89 @@ def test_storage_failure_while_playing_is_503(api_client):
     obj = make_object(video, MP4, kind="video", mime="video/mp4")
     FakeStorage.fail = True
     assert _media(api_client, video, obj).status_code == 503
+
+
+# ---- Review fixes (PR #45) ----
+
+
+@pytest.mark.django_db
+def test_a_failed_replacement_keeps_the_published_file(archivist_client, api_client):
+    video = _resource()
+    obj = make_object(video, MP4, kind="video", mime="video/mp4")
+    published_key = obj.object_key
+
+    FakeStorage.fail = True
+    assert _upload(archivist_client, obj.pk, MP4 + b"\x01").status_code == 503
+    FakeStorage.fail = False
+    assert _upload(archivist_client, obj.pk, MP4, sha256="0" * 64).status_code == 400
+
+    obj.refresh_from_db()
+    assert (obj.status, obj.object_key) == ("complete", published_key)
+    assert AuditRecord.objects.filter(action="archive.object.upload_failed").count() == 2
+    # Readers still get the file.
+    assert _media(api_client, video, obj).status_code == 200
+
+
+@pytest.mark.django_db
+def test_an_empty_file_is_refused(archivist_client):
+    obj = _register(archivist_client, _resource(), kind="video").data
+    assert _upload(archivist_client, obj["id"], b"").status_code == 400
+    assert DigitalObject.objects.get(pk=obj["id"]).status == "pending"
+
+
+@pytest.mark.django_db
+def test_an_object_level_can_tighten_but_never_loosen_its_record(api_client):
+    restricted = _resource(access_level=Resource.AccessLevel.RESTRICTED)
+    loose = make_object(restricted, MP4, kind="video", mime="video/mp4", access_level="public")
+    assert api_client.get(f"{ITEMS}{restricted.pk}/").data["media"][0]["can_open"] is False
+    assert _media(api_client, restricted, loose).status_code == 401
+    api_client.force_authenticate(make_user("reader-loose"))
+    assert _media(api_client, restricted, loose).status_code == 403
+
+
+@pytest.mark.django_db
+def test_read_opens_the_pdf_the_detail_offers(api_client):
+    book = _resource(resource_type=Resource.ResourceType.EBOOK)
+    make_object(book, PDF, access_level="restricted")  # first by sequence, but closed
+    open_pdf = make_object(book, PDF + b"%open")
+    media = api_client.get(f"{ITEMS}{book.pk}/").data["media"]
+    assert [m["can_open"] for m in media] == [False, True]
+    response = api_client.get(f"{ITEMS}{book.pk}/read/")
+    assert response.status_code == 200
+    assert b"".join(response.streaming_content) == PDF + b"%open"
+    assert open_pdf.pk == media[1]["id"]
+
+
+@pytest.mark.django_db
+def test_head_sends_headers_without_reading_storage_or_auditing(api_client):
+    video = _resource()
+    obj = make_object(video, MP4, kind="video", mime="video/mp4")
+    FakeStorage.fail = True  # a HEAD must not touch storage at all
+    response = api_client.head(f"{ITEMS}{video.pk}/media/{obj.pk}/", HTTP_RANGE="bytes=0-9")
+    assert response.status_code == 206
+    assert response["Content-Range"] == f"bytes 0-9/{len(MP4)}"
+    assert response["Content-Type"] == "video/mp4"
+    assert not AuditRecord.objects.filter(action="catalogue.item.opened").exists()
+
+
+@pytest.mark.django_db
+def test_the_staff_record_list_does_not_query_files_per_record(api_client):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    api_client.force_authenticate(make_user("lib-list", ROLE_LIBRARIAN))
+
+    def count_queries() -> int:
+        with CaptureQueriesContext(connection) as queries:
+            response = api_client.get("/api/v1/catalogue/resources/")
+        assert response.status_code == 200
+        return len(queries)
+
+    make_object(_resource(), MP4, kind="video", mime="video/mp4")
+    one = count_queries()
+    for _ in range(4):
+        make_object(_resource(), MP4, kind="video", mime="video/mp4")
+    assert count_queries() == one
+    listed = api_client.get("/api/v1/catalogue/resources/").data
+    rows = listed["results"] if isinstance(listed, dict) else listed
+    assert all(row["has_file"] for row in rows)
