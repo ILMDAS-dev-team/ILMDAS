@@ -128,6 +128,8 @@ const ITEMS: CatalogueItemDetail[] = ROWS.map((row, index) => {
     has_cover: Boolean(row.cover),
     description: row.description ?? "",
     access,
+    media: [], // sample data has no stored files
+    copies: [],
   }
 })
 
@@ -137,8 +139,14 @@ function withFormat(item: CatalogueItemDetail): CatalogueItemDetail {
 }
 
 function summary(item: CatalogueItemDetail): CatalogueItem {
-  const { description: _description, access, ...rest } = withFormat(item)
-  void _description
+  const {
+    description: _description,
+    media: _media,
+    copies: _copies,
+    access,
+    ...rest
+  } = withFormat(item)
+  void [_description, _media, _copies]
   return { ...rest, access: { can_read: access.can_read, reason: access.reason } }
 }
 

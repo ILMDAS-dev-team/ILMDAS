@@ -10,7 +10,9 @@ The format tabs match the frontend (``frontend/src/lib/publicCatalogue.ts``).
 
 from __future__ import annotations
 
-from django.db.models import QuerySet
+from django.db.models import Exists, OuterRef, QuerySet
+
+from apps.archive.models import DigitalObject, deliverable
 
 from .models import Resource
 
@@ -43,11 +45,24 @@ def format_of(resource_type: str) -> str | None:
     return _FORMAT_OF.get(resource_type)
 
 
+def with_has_media(queryset: QuerySet[Resource]) -> QuerySet[Resource]:
+    """Annotate ``has_media`` (a complete access copy exists) in the same query, so
+    ``Resource.has_file`` costs no query per record."""
+    files = deliverable(DigitalObject.objects.filter(resource=OuterRef("pk")))
+    return queryset.annotate(has_media=Exists(files))
+
+
 def public_queryset(format_code: str = "all") -> QuerySet[Resource]:
-    """Records anyone may see in the catalogue, limited to one format tab."""
-    queryset = Resource.objects.filter(
-        status=Resource.ResourceStatus.PUBLISHED,
-        access_level__in=PUBLIC_ACCESS_LEVELS,
+    """Records anyone may see in the catalogue, limited to one format tab.
+
+    Each carries ``has_media``: whether it has a file the catalogue may offer (a complete
+    access copy), worked out in the same query rather than once per record.
+    """
+    queryset = with_has_media(
+        Resource.objects.filter(
+            status=Resource.ResourceStatus.PUBLISHED,
+            access_level__in=PUBLIC_ACCESS_LEVELS,
+        )
     )
     if format_code != "all":
         queryset = queryset.filter(resource_type__in=FORMAT_TYPES[format_code])

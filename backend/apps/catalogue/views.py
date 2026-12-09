@@ -6,12 +6,10 @@ Covers FR-CAT-001, FR-CAT-002, FR-CAT-003 and UC-01.
 
 from __future__ import annotations
 
-from django.conf import settings
 from django.db.models import Count, F, Q
 from django.db.models.functions import Lower
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
-from django.utils.http import content_disposition_header
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotAuthenticated, PermissionDenied, ValidationError
@@ -23,19 +21,22 @@ from rest_framework.views import APIView
 
 from apps.accounts.permissions import HasRole
 from apps.accounts.throttling import UploadRateThrottle
+from apps.archive import delivery
+from apps.archive.models import DigitalObject, deliverable
+from apps.audit.models import AuditOutcome, record_audit_event
 from apps.core.pagination import NumberedPagination
 
 from . import access, services
 from .constants import CATALOGUE_MANAGER_ROLES
 from .models import Resource
-from .public import FORMATS, format_of, public_queryset
+from .public import FORMATS, format_of, public_queryset, with_has_media
 from .serializers import (
     CatalogueQuerySerializer,
     PublicItemDetailSerializer,
     PublicItemSerializer,
     ResourceSerializer,
 )
-from .throttling import CATALOGUE_THROTTLES
+from .throttling import CATALOGUE_THROTTLES, MEDIA_THROTTLES
 
 
 def _options(choices) -> list[dict[str, str]]:
@@ -58,6 +59,12 @@ def _cover_response(resource: Resource, *, cache: str) -> HttpResponse:
     return response
 
 
+class CataloguePagination(NumberedPagination):
+    """24 a page: the full-width grid shows 4–6 cards a row."""
+
+    page_size = 24
+
+
 class ResourceViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
@@ -71,7 +78,7 @@ class ResourceViewSet(
     client. Resources are edited, not deleted, so an identifier is never reused.
     """
 
-    queryset = Resource.objects.select_related("created_by", "updated_by").all()
+    queryset = with_has_media(Resource.objects.select_related("created_by", "updated_by"))
     serializer_class = ResourceSerializer
     permission_classes = [IsAuthenticated, HasRole]
     required_roles = CATALOGUE_MANAGER_ROLES
@@ -143,24 +150,6 @@ class ResourceViewSet(
             )
         return Response(self.get_serializer(resource).data)
 
-    @action(
-        detail=True,
-        methods=["post", "delete"],
-        url_path="file",
-        parser_classes=[MultiPartParser, FormParser],
-        throttle_classes=[UploadRateThrottle],
-    )
-    def file(self, request, pk=None):
-        """Replace (POST, multipart ``file``: a PDF) or remove (DELETE) the e-book file."""
-        resource = self.get_object()
-        if request.method == "DELETE":
-            resource = services.remove_file(resource, actor=request.user, request=request)
-        else:
-            resource = services.upload_file(
-                resource, _uploaded(request), actor=request.user, request=request
-            )
-        return Response(self.get_serializer(resource).data)
-
 
 class ResourceAccessView(APIView):
     """Whether the caller may read a resource, and which plans would open it (ILMDAS-547).
@@ -212,7 +201,7 @@ class PublicCatalogueViewSet(
 
     permission_classes = [AllowAny]
     throttle_classes = CATALOGUE_THROTTLES
-    pagination_class = NumberedPagination
+    pagination_class = CataloguePagination
     content_negotiation_class = FormatIsAFilterNegotiation
 
     def get_serializer_class(self):
@@ -224,6 +213,8 @@ class PublicCatalogueViewSet(
         return context
 
     def get_queryset(self):
+        if self.action == "retrieve":
+            return public_queryset().prefetch_related("copies")
         if self.action != "list":
             return public_queryset()
         query = CatalogueQuerySerializer(data=self.request.query_params)
@@ -276,29 +267,76 @@ class PublicCatalogueViewSet(
         """The cover image of any listed record. Covers are not restricted, so they cache."""
         return _cover_response(self.get_object(), cache="public, max-age=86400")
 
-    @action(detail=True, methods=["get"], url_path="read")
-    def read(self, request, pk=None):
-        """The e-book file, for a reader the access rules allow (ILMDAS-55).
+    def _open(self, request, resource: Resource, obj: DigitalObject):
+        """Stream one of the record's files to a reader the access rules allow.
 
-        Checked again here on every open: the "Read online" button is only a shortcut.
-        Shown inline, never cached, and only framed by this site and the frontend.
+        Checked on every request: the Read, Watch and Listen buttons are only shortcuts
+        (ILMDAS-61). Anonymous callers get 401 and other refusals 403. A refused
+        restricted item is audited. Each open is audited once, not once per byte range.
         """
-        resource = self.get_object()
-        if resource.resource_type not in services.READABLE_TYPES or not resource.has_file:
-            raise Http404
-        decision = access.decide(access.reader_context(request.user), resource)
+        decision = access.decide(
+            access.reader_context(request.user), resource, obj.access_level or None
+        )
         if not decision.allowed:
+            if obj.effective_access_level == Resource.AccessLevel.RESTRICTED:
+                record_audit_event(
+                    action="catalogue.item.denied",
+                    object_type="DigitalObject",
+                    object_id=str(obj.pk),
+                    details={"resource": resource.identifier, "reason": decision.reason},
+                    request=request,
+                    outcome=AuditOutcome.DENIED,
+                )
             if decision.reason == access.SIGN_IN:
                 raise NotAuthenticated()
             raise PermissionDenied("Your membership does not include this item.")
-        body = services.read_file(resource, actor=request.user, request=request)
-        response = HttpResponse(body, content_type=resource.file_mime or "application/pdf")
-        response["Content-Disposition"] = (
-            content_disposition_header(as_attachment=False, filename=resource.file_name) or "inline"
-        )
-        response["X-Content-Type-Options"] = "nosniff"
-        response["Cache-Control"] = "private, no-store"
-        # The reader page embeds the file; allow only our own site and the frontend.
-        response.xframe_options_exempt = True
-        response["Content-Security-Policy"] = f"frame-ancestors 'self' {settings.FRONTEND_BASE_URL}"
+        range_header = request.headers.get("Range", "")
+        head = request.method == "HEAD"
+        response = delivery.stream_response(obj, range_header, head=head)
+        if not head and response.status_code < 400 and delivery.wants_start(range_header):
+            record_audit_event(
+                action="catalogue.item.opened",
+                object_type="Resource",
+                object_id=str(resource.pk),
+                details={"identifier": resource.identifier, "object": obj.identifier},
+                request=request,
+            )
         return response
+
+    @action(detail=True, methods=["get"], url_path="read", throttle_classes=MEDIA_THROTTLES)
+    def read(self, request, pk=None):
+        """The first PDF this reader may open, for the e-book reader (ILMDAS-55).
+
+        The same rule as ``media[].can_open`` in the detail, so "Read online" opens the
+        file it promised. When none may be opened, the first PDF gives the refusal.
+        """
+        resource = self.get_object()
+        pdfs = list(deliverable(resource.digital_objects.all()).filter(kind=DigitalObject.Kind.PDF))
+        if not pdfs:
+            raise Http404
+        reader = access.reader_context(request.user)
+        obj = next(
+            (
+                pdf
+                for pdf in pdfs
+                if access.decide(reader, resource, pdf.access_level or None).allowed
+            ),
+            pdfs[0],
+        )
+        return self._open(request, resource, obj)
+
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path=r"media/(?P<object_id>[0-9]+)",
+        throttle_classes=MEDIA_THROTTLES,
+    )
+    def media(self, request, pk=None, object_id=None):
+        """One of the record's files (``media[].id`` in the detail), in byte ranges, so
+        players can seek (SRS FR-ARC-006). Masters are never served here.
+        """
+        resource = self.get_object()
+        obj = deliverable(resource.digital_objects.all()).filter(pk=object_id).first()
+        if obj is None:
+            raise Http404
+        return self._open(request, resource, obj)

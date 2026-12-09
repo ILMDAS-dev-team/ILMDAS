@@ -62,7 +62,7 @@ export type AccessFilter = (typeof ACCESS_FILTERS)[number]
 export const SORTS = ["recent", "title"] as const
 export type CatalogueSort = (typeof SORTS)[number]
 
-export const PAGE_SIZE = 12
+export const PAGE_SIZE = 24
 
 export function formatOf(type: ItemType): Exclude<CatalogueFormat, "all"> | null {
   for (const [format, types] of Object.entries(FORMAT_TYPES)) {
@@ -93,9 +93,36 @@ export type CatalogueItem = {
   access: ItemAccessSummary
 }
 
+/** A file the reader may play or read: a complete access copy (ILMDAS-40, ILMDAS-61). */
+export type ItemMedia = {
+  id: number
+  kind: "pdf" | "epub" | "image" | "audio" | "video"
+  label: string
+  mime: string
+  size: number
+  duration_seconds: number | null
+  pages: number | null
+  rights_statement: string
+  attribution: string
+  source_url: string
+  /** Decided by the server for this reader; the stream is checked again on every request. */
+  can_open: boolean
+}
+
+/** A physical copy (ILMDAS-43). `location` is empty when the reader may not see the record. */
+export type ItemCopy = {
+  call_number: string
+  location: string
+  status: "available" | "on_loan" | "reserved" | "in_maintenance" | "missing" | "restricted"
+  status_label: string
+  loanable: boolean
+}
+
 export type CatalogueItemDetail = Omit<CatalogueItem, "access"> & {
   description: string
   access: ResourceAccess
+  media: ItemMedia[]
+  copies: ItemCopy[]
 }
 
 export type CataloguePage = {
@@ -264,6 +291,25 @@ export function itemCoverUrl(item: { id: number; has_cover: boolean }): string |
 export function itemReadUrl(id: number): string {
   if (CATALOGUE_SOURCE === "sample") return "/catalogue-sample.pdf"
   return `${apiBaseUrl()}/api/v1/catalogue/items/${id}/read/`
+}
+
+/** A video, audio or image file. Players request byte ranges, so seeking works. */
+export function itemMediaUrl(id: number, objectId: number): string {
+  return `${apiBaseUrl()}/api/v1/catalogue/items/${id}/media/${objectId}/`
+}
+
+/** Files shown in the player band: video, audio and scans. PDFs open in the reader. */
+export function playableMedia(item: CatalogueItemDetail): ItemMedia[] {
+  return item.media.filter((m) => m.kind === "video" || m.kind === "audio" || m.kind === "image")
+}
+
+/**
+ * Whether the reader can open a PDF online. Sample data lists no files, so there an
+ * e-book with a file counts.
+ */
+export function canReadPdf(item: CatalogueItemDetail): boolean {
+  if (item.media.length > 0) return item.media.some((m) => m.kind === "pdf" && m.can_open)
+  return item.resource_type === "ebook" && item.has_file && item.access.can_read
 }
 
 /** Item counts per tab, and per subject within `format`. */

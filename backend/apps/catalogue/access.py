@@ -71,12 +71,23 @@ def reader_context(user: Any) -> ReaderContext:
     return ReaderContext(authenticated=authenticated, staff=staff, plan=plan)
 
 
-def decide(reader: ReaderContext, resource: Resource) -> AccessDecision:
-    """Whether the reader may read ``resource``, and why."""
+def decide(reader: ReaderContext, resource: Resource, level: str | None = None) -> AccessDecision:
+    """Whether the reader may read ``resource``, and why.
+
+    ``level`` is a digital object's own access level. It can only tighten access: the
+    reader must pass both the record's level and the object's, so a public file on a
+    restricted record stays restricted.
+    """
     if resource.status != Resource.ResourceStatus.PUBLISHED and not reader.staff:
         return AccessDecision(False, NOT_FOUND)
 
-    level = resource.access_level
+    record = _decide_level(reader, resource, resource.access_level)
+    if not level or level == resource.access_level or not record.allowed:
+        return record
+    return _decide_level(reader, resource, level)
+
+
+def _decide_level(reader: ReaderContext, resource: Resource, level: str) -> AccessDecision:
     if level == Resource.AccessLevel.PUBLIC:
         return AccessDecision(True, PUBLIC)
     if reader.staff:

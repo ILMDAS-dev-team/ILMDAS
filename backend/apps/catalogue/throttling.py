@@ -19,3 +19,15 @@ class CatalogueBrowseUserRateThrottle(UserRateThrottle):
 
 
 CATALOGUE_THROTTLES = [CatalogueBrowseRateThrottle, CatalogueBrowseUserRateThrottle]
+
+
+class CatalogueMediaRateThrottle(AnonRateThrottle):
+    scope = "catalogue_media"
+
+
+class CatalogueMediaUserRateThrottle(UserRateThrottle):
+    scope = "catalogue_media_user"
+
+
+# A player asks for a file in byte ranges, once per seek, so media has its own budget.
+MEDIA_THROTTLES = [CatalogueMediaRateThrottle, CatalogueMediaUserRateThrottle]

@@ -73,3 +73,8 @@ export function useAuth() {
   }
   return context
 }
+
+/** Like `useAuth`, but returns null outside an `AuthProvider` (for panels used in tests). */
+export function useOptionalAuth(): AuthContextType | null {
+  return useContext(AuthContext)
+}

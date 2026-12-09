@@ -5,12 +5,14 @@ import { useEffect, useState, type ReactNode } from "react"
 import { AccessPanel } from "@/components/AccessPanel"
 import { SampleDataNotice } from "@/components/CatalogueBrowser"
 import { ItemCover, ItemTag } from "@/components/ItemCard"
+import { MediaPlayer } from "@/components/MediaPlayer"
 import { useLanguage } from "@/context/LanguageContext"
 import { ApiRequestError } from "@/lib/apiErrors"
 import {
   DEFAULT_FILTERS,
   catalogueHref,
   fetchItem,
+  playableMedia,
   type CatalogueItemDetail,
 } from "@/lib/publicCatalogue"
 
@@ -20,7 +22,11 @@ type State =
   | { status: "error" }
   | { status: "ready"; item: CatalogueItemDetail }
 
-/** One catalogue item (adapted from the Figma Book details frame) with its access panel. */
+/**
+ * One catalogue item, laid out as the Figma Book details frame for every format: cover,
+ * details and the availability card. Video, audio and scans get a full-width player band
+ * above them; printed books list their copies on the shelf.
+ */
 export function ItemDetail({ id }: { id: number }) {
   const { t } = useLanguage()
   const [state, setState] = useState<State>({ status: "loading" })
@@ -74,8 +80,10 @@ export function ItemDetail({ id }: { id: number }) {
 
   const { item } = state
   const formatHref = item.format ? catalogueHref({ ...DEFAULT_FILTERS, format: item.format }) : null
+  const playable = playableMedia(item)
+  const callNumber = item.copies.find((copy) => copy.call_number)?.call_number
+  const rights = item.media.find((m) => m.rights_statement || m.attribution)
   const details: [string, ReactNode][] = [
-    [t("catalogue.detail.type"), t(`catalogue.type.${item.resource_type}`)],
     [t("catalogue.detail.language"), t(`catalogue.language.${item.language}`)],
     [
       t("catalogue.detail.category"),
@@ -90,6 +98,7 @@ export function ItemDetail({ id }: { id: number }) {
         {t(`catalogue.category.${item.category}`)}
       </Link>,
     ],
+    ...(callNumber ? [[t("catalogue.detail.callNumber"), callNumber] as [string, ReactNode]] : []),
     [t("catalogue.detail.published"), item.publication_year || "—"],
     [t("catalogue.detail.identifier"), item.identifier],
   ]
@@ -115,8 +124,10 @@ export function ItemDetail({ id }: { id: number }) {
         </ol>
       </nav>
 
+      {playable.length > 0 ? <MediaPlayer item={item} media={playable} /> : null}
+
       <article className="catalogue-detail">
-        <ItemCover item={item} large />
+        <ItemCover item={item} large title={item.title} />
         <div className="catalogue-detail-main">
           <ItemTag item={item} />
           <h1 lang={item.language}>{item.title}</h1>
@@ -139,6 +150,55 @@ export function ItemDetail({ id }: { id: number }) {
               </div>
             ))}
           </dl>
+          {rights ? (
+            <p className="catalogue-detail-rights">
+              {rights.rights_statement
+                ? `${t("catalogue.detail.licence")}: ${rights.rights_statement}`
+                : null}
+              {rights.rights_statement && (rights.attribution || rights.source_url) ? " · " : null}
+              {rights.attribution || rights.source_url ? (
+                <>
+                  {`${t("catalogue.detail.source")}: `}
+                  {rights.source_url ? (
+                    <a href={rights.source_url} target="_blank" rel="noopener noreferrer">
+                      {rights.attribution || rights.source_url}
+                    </a>
+                  ) : (
+                    rights.attribution
+                  )}
+                </>
+              ) : null}
+            </p>
+          ) : null}
+          {item.copies.length > 0 ? (
+            <>
+              <h2>{t("catalogue.detail.copies")}</h2>
+              <table className="catalogue-copies">
+                <thead>
+                  <tr>
+                    <th scope="col">{t("catalogue.detail.callNumber")}</th>
+                    <th scope="col">{t("catalogue.detail.location")}</th>
+                    <th scope="col">{t("catalogue.detail.status")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {item.copies.map((copy, position) => (
+                    <tr key={position}>
+                      <td>{copy.call_number || "—"}</td>
+                      <td>{copy.location || t("catalogue.detail.askDesk")}</td>
+                      <td>
+                        <span
+                          className={`catalogue-copy-status catalogue-copy-status--${copy.status}`}
+                        >
+                          {t(`catalogue.copy.${copy.status}`)}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          ) : null}
         </div>
         <AccessPanel item={item} />
       </article>

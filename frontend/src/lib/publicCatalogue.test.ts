@@ -72,7 +72,7 @@ test("each resource type belongs to at most one tab; other is only under All", (
 })
 
 describe("sample data (same answers as the API)", () => {
-  test("lists a tab in pages of 12, newest first", async () => {
+  test("lists a tab in pages of 24, newest first", async () => {
     const first = await fetchItems({ ...DEFAULT_FILTERS, format: "books" })
     expect(first.results).toHaveLength(Math.min(first.count, PAGE_SIZE))
     expect(first.results.every((item) => item.format === "books")).toBe(true)
@@ -80,9 +80,12 @@ describe("sample data (same answers as the API)", () => {
     expect(first.previous).toBeNull()
     const dates = first.results.map((item) => item.published_at ?? "")
     expect([...dates].sort().reverse()).toEqual(dates)
-    // The Books tab has a second page, for the demo.
-    expect(first.total_pages).toBe(2)
-    expect(first.next).toBe(2)
+    expect(first.total_pages).toBe(1)
+    // All formats together run to a second page, for the demo.
+    const all = await fetchItems(DEFAULT_FILTERS)
+    expect(all.results).toHaveLength(PAGE_SIZE)
+    expect(all.total_pages).toBe(2)
+    expect(all.next).toBe(2)
   })
 
   test("searches title, author and identifier, ignoring case", async () => {

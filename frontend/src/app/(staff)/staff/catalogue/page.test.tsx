@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react"
 import CatalogueStaffPage from "./page"
 
-jest.mock("@/context/AuthContext", () => ({ useAuth: jest.fn() }))
+jest.mock("@/context/AuthContext", () => ({ useAuth: jest.fn(), useOptionalAuth: () => null }))
 jest.mock("@/lib/catalogue", () => ({
   ...jest.requireActual("@/lib/catalogue"),
   fetchResources: jest.fn(),

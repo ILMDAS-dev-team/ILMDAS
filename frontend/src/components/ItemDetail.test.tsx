@@ -49,7 +49,8 @@ test("shows the record, its details and breadcrumb", async () => {
 test("a readable e-book offers Read online, opening the reader", async () => {
   renderItem(OPEN_EBOOK)
   const panel = await accessPanel()
-  expect(panel.getByText("Free to read.")).toBeInTheDocument()
+  expect(panel.getByText("Open access")).toBeInTheDocument()
+  expect(panel.getByText("Digital copy: available")).toBeInTheDocument()
   expect(panel.getByRole("link", { name: "Read online" })).toHaveAttribute(
     "href",
     "/catalogue/1/read"
@@ -87,7 +88,7 @@ test("with no plan on offer, the reader is told to contact the library", async (
 test.each([
   [EBOOK_WITHOUT_FILE, "Digital copy coming soon"],
   [PRINTED_BOOK, "Available at the library"],
-  [VIDEO, "Preview coming soon"],
+  [VIDEO, "Digital copy coming soon"],
 ])("item %i says “%s”", async (id, message) => {
   renderItem(id)
   const panel = await accessPanel()

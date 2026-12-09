@@ -144,15 +144,10 @@ class Resource(models.Model):
 
     # Shown on the public record page (ILMDAS-55).
     description = models.TextField(blank=True, max_length=2000)
-    # Cover image and the readable file (an e-book PDF) live in private object storage;
-    # only their keys are kept here. The public API reads them through access checks.
+    # The cover image lives in private object storage; only its key is kept here. The
+    # record's files are digital objects (apps.archive), zero or more per record.
     cover_object_key = models.CharField(max_length=255, blank=True, editable=False)
     cover_mime = models.CharField(max_length=32, blank=True, editable=False)
-    file_object_key = models.CharField(max_length=255, blank=True, editable=False)
-    file_name = models.CharField(max_length=255, blank=True, editable=False)
-    file_mime = models.CharField(max_length=64, blank=True, editable=False)
-    file_size = models.PositiveBigIntegerField(default=0, editable=False)
-    file_uploaded_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -209,7 +204,16 @@ class Resource(models.Model):
 
     @property
     def has_file(self) -> bool:
-        return bool(self.file_object_key)
+        """Whether the record has a file the public catalogue may offer.
+
+        Lists annotate ``has_media`` instead, so this query runs only for one record.
+        """
+        annotated = getattr(self, "has_media", None)
+        if annotated is not None:
+            return bool(annotated)
+        from apps.archive.models import deliverable  # the archive app depends on this one
+
+        return deliverable(self.digital_objects.all()).exists()
 
     @property
     def indexing_failed(self) -> bool:
