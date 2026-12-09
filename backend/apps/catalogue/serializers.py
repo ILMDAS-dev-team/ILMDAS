@@ -6,7 +6,7 @@ from typing import Any
 
 from rest_framework import serializers
 
-from apps.archive.models import deliverable
+from apps.archive.models import DigitalObject, deliverable
 from apps.archive.serializers import PublicMediaSerializer
 
 # Imported by name: these serializers have a field called "access".
@@ -200,6 +200,8 @@ class PublicItemDetailSerializer(PublicItemSerializer):
         for media in deliverable(obj.digital_objects.all()):
             data = PublicMediaSerializer(media).data
             data["can_open"] = decide(reader, obj, media.access_level or None).allowed
+            approved = media.ocr_status == DigitalObject.OcrStatus.APPROVED
+            data["transcript"] = media.transcript if approved and data["can_open"] else ""
             items.append(data)
         return items
 

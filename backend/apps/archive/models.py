@@ -75,6 +75,14 @@ class DigitalObject(models.Model):
     )
     watermark_required = models.BooleanField(default=False)
     ocr_status = models.CharField(max_length=16, choices=OcrStatus.choices, default=OcrStatus.NONE)
+    # The object's text: machine OCR once a provider is approved (ILMDAS-235), or a
+    # transcription an archivist types or pastes. Only approved text is searchable
+    # (ILMDAS-60, ILMDAS-53); editing approved text sends it back for review.
+    transcript = models.TextField(blank=True)
+    ocr_reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    ocr_reviewed_at = models.DateTimeField(null=True, blank=True)
 
     # Rights, shown on the public page for open-licence works.
     rights_statement = models.CharField(max_length=120, blank=True)

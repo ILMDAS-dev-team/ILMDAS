@@ -224,10 +224,22 @@ class PublicCatalogueViewSet(
         queryset = public_queryset(filters["format"])
         if filters["q"]:
             text = filters["q"]
+            # Approved transcripts match too, but only on objects this reader may open,
+            # so a hit never reveals text the reader cannot see (ILMDAS-53, ILMDAS-180).
+            transcript_hits = (
+                deliverable(DigitalObject.objects.all())
+                .filter(
+                    access.openable_objects_q(access.reader_context(self.request.user)),
+                    ocr_status=DigitalObject.OcrStatus.APPROVED,
+                    transcript__icontains=text,
+                )
+                .values("resource_id")
+            )
             queryset = queryset.filter(
                 Q(title__icontains=text)
                 | Q(creator__icontains=text)
                 | Q(identifier__icontains=text)
+                | Q(pk__in=transcript_hits)
             )
         if filters["category"]:
             queryset = queryset.filter(category=filters["category"])

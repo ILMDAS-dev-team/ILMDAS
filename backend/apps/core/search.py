@@ -34,6 +34,8 @@ CATALOGUE_MAPPINGS: dict[str, Any] = {
         "updated_at": {"type": "date"},
         "created_by": {"type": "keyword"},
         "updated_by": {"type": "keyword"},
+        # Approved text of the record's files (ILMDAS-53); pending text is never indexed.
+        "transcripts": {"type": "text"},
     }
 }
 

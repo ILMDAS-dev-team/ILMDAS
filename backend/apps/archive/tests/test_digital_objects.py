@@ -261,6 +261,8 @@ def test_the_detail_lists_only_complete_access_copies(api_client):
         "attribution",
         "source_url",
         "can_open",
+        "watermark_required",
+        "transcript",
     }
     # No storage details reach the public.
     assert "object_key" not in str(detail)

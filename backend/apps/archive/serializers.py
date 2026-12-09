@@ -20,6 +20,8 @@ class DigitalObjectSerializer(serializers.ModelSerializer):
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     effective_access_level = serializers.CharField(read_only=True)
     is_deliverable = serializers.BooleanField(read_only=True)
+    ocr_status_label = serializers.CharField(source="get_ocr_status_display", read_only=True)
+    ocr_reviewed_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = DigitalObject
@@ -51,6 +53,10 @@ class DigitalObjectSerializer(serializers.ModelSerializer):
             "effective_access_level",
             "watermark_required",
             "ocr_status",
+            "ocr_status_label",
+            "transcript",
+            "ocr_reviewed_at",
+            "ocr_reviewed_by_name",
             "rights_statement",
             "attribution",
             "source_url",
@@ -75,11 +81,19 @@ class DigitalObjectSerializer(serializers.ModelSerializer):
             "width",
             "height",
             "ocr_status",
+            "transcript",
+            "ocr_reviewed_at",
             "fixity_checked_at",
             "fixity_ok",
             "created_at",
             "updated_at",
         ]
+
+    def get_ocr_reviewed_by_name(self, obj: DigitalObject) -> str:
+        reviewer = obj.ocr_reviewed_by
+        if reviewer is None:
+            return ""
+        return reviewer.get_full_name() or reviewer.get_username()
 
     def validate(self, attrs):
         # The record and the kind are fixed once registered: register a new object instead.
@@ -93,7 +107,11 @@ class DigitalObjectSerializer(serializers.ModelSerializer):
 
 
 class PublicMediaSerializer(serializers.ModelSerializer):
-    """A deliverable file as the public catalogue shows it: no storage details."""
+    """A deliverable file as the public catalogue shows it: no storage details.
+
+    The approved transcript is added by the catalogue only for readers who may open
+    the object (ILMDAS-180).
+    """
 
     class Meta:
         model = DigitalObject
@@ -105,6 +123,7 @@ class PublicMediaSerializer(serializers.ModelSerializer):
             "size",
             "duration_seconds",
             "pages",
+            "watermark_required",
             "rights_statement",
             "attribution",
             "source_url",
