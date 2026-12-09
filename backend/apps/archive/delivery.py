@@ -41,7 +41,7 @@ def parse_range(header: str, size: int) -> tuple[int, int] | None:
         return None
     if not first:  # the last N bytes
         length = int(last)
-        if length == 0:
+        if length == 0 or size == 0:  # RFC 9110: no suffix of an empty file
             raise UnsatisfiableRange
         return max(size - length, 0), size - 1
     start = int(first)
@@ -61,9 +61,16 @@ def wants_start(header: str) -> bool:
 
 
 def stream_response(
-    obj: DigitalObject, range_header: str, *, storage: ObjectStorage | None = None
+    obj: DigitalObject,
+    range_header: str,
+    *,
+    storage: ObjectStorage | None = None,
+    head: bool = False,
 ) -> HttpResponseBase:
-    """A 200 or 206 streaming response for the object's file, or 416 for a bad range."""
+    """A 200 or 206 streaming response for the object's file, or 416 for a bad range.
+
+    With ``head`` the headers are the same but storage is not read and there is no body.
+    """
     try:
         requested = parse_range(range_header, obj.size)
     except UnsatisfiableRange:
@@ -71,16 +78,20 @@ def stream_response(
         refused["Content-Range"] = f"bytes */{obj.size}"
         return refused
 
-    storage = storage or ObjectStorage()
-    try:
-        if requested is None:
-            chunks = storage.open_private_range(obj.object_key)
-        else:
-            chunks = storage.open_private_range(obj.object_key, *requested)
-    except ObjectStorageError as exc:
-        raise ServiceUnavailable() from exc
-
-    response = StreamingHttpResponse(chunks, content_type=obj.mime or "application/octet-stream")
+    content_type = obj.mime or "application/octet-stream"
+    response: HttpResponseBase
+    if head:
+        response = HttpResponse(content_type=content_type)
+    else:
+        storage = storage or ObjectStorage()
+        try:
+            if requested is None:
+                chunks = storage.open_private_range(obj.object_key)
+            else:
+                chunks = storage.open_private_range(obj.object_key, *requested)
+        except ObjectStorageError as exc:
+            raise ServiceUnavailable() from exc
+        response = StreamingHttpResponse(chunks, content_type=content_type)
     if requested is None:
         response["Content-Length"] = str(obj.size)
     else:

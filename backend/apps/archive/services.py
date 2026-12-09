@@ -149,11 +149,15 @@ def update_object(
 
 
 def _fail(obj: DigitalObject, reason: str, *, actor: Any, request: Any) -> None:
-    obj.status = DigitalObject.Status.FAILED
-    obj.failure_reason = reason
-    obj.updated_by = actor
-    obj.save(update_fields=["status", "failure_reason", "updated_by", "updated_at"])
-    _audit("archive.object.upload_failed", actor, obj, request, reason=reason)
+    """Record a failed upload. An object that already has a complete file keeps it, so a
+    failed replacement never takes a published file away from readers."""
+    replacing = obj.status == DigitalObject.Status.COMPLETE and bool(obj.object_key)
+    if not replacing:
+        obj.status = DigitalObject.Status.FAILED
+        obj.failure_reason = reason
+        obj.updated_by = actor
+        obj.save(update_fields=["status", "failure_reason", "updated_by", "updated_at"])
+    _audit("archive.object.upload_failed", actor, obj, request, reason=reason, replacing=replacing)
 
 
 def _duration_seconds(uploaded: UploadedFile) -> int | None:
@@ -188,9 +192,12 @@ def upload_file(
     - If the client sent a checksum and the stored file does not match, the stored copy
       is deleted and the object is marked failed (ILMDAS-211).
     - A storage failure marks the object failed and answers 503, so staff can retry.
+    - A failed replacement leaves an object's published file in place.
     """
     limit = max_bytes(obj.kind)
-    if uploaded.size is None or uploaded.size > limit:
+    if not uploaded.size:
+        raise ValidationError({"file": ["The file is empty."]})
+    if uploaded.size > limit:
         raise ValidationError({"file": [f"This file must be at most {limit // (1024 * 1024)} MB."]})
     uploaded.seek(0)
     detected = detect_mime_type(uploaded.read(4096))

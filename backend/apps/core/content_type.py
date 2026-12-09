@@ -32,10 +32,22 @@ def _detect_media(body: bytes) -> str | None:
         return "audio/ogg"
     if body[:4] == b"RIFF" and body[8:12] == b"WAVE":
         return "audio/wav"
-    # MP3: an ID3 tag, or an MPEG audio frame sync (11 set bits). JPEG is checked first.
-    if body.startswith(b"ID3") or (len(body) > 1 and body[0] == 0xFF and body[1] & 0xE0 == 0xE0):
+    # MP3: an ID3 tag, or a valid MPEG Layer III frame header. JPEG is checked first.
+    if body.startswith(b"ID3") or _is_mp3_frame(body):
         return "audio/mpeg"
     return None
+
+
+def _is_mp3_frame(body: bytes) -> bool:
+    """An MPEG audio Layer III frame header: 11 sync bits, a known version, layer III,
+    a usable bitrate and sample rate. A bare ``FF Ex`` prefix (e.g. a UTF-16 BOM) is not."""
+    if len(body) < 3 or body[0] != 0xFF or body[1] & 0xE0 != 0xE0:
+        return False
+    version = (body[1] >> 3) & 0b11
+    layer = (body[1] >> 1) & 0b11
+    bitrate = body[2] >> 4
+    sample_rate = (body[2] >> 2) & 0b11
+    return version != 0b01 and layer == 0b01 and bitrate not in (0, 0xF) and sample_rate != 0b11
 
 
 def detect_mime_type(body: bytes) -> str:

@@ -6,6 +6,7 @@ import pytest
 
 from apps.archive.delivery import UnsatisfiableRange, parse_range, wants_start
 from apps.core.content_type import detect_mime_type
+from apps.core.storage import BodyStream
 
 
 @pytest.mark.parametrize(
@@ -56,3 +57,36 @@ def test_an_open_is_a_request_from_the_start():
 )
 def test_media_types_are_recognised_from_their_first_bytes(head, mime):
     assert detect_mime_type(head) == mime
+
+
+@pytest.mark.parametrize("header", ["bytes=-500", "bytes=0-", "bytes=0-0"])
+def test_no_range_of_an_empty_file_is_satisfiable(header):
+    with pytest.raises(UnsatisfiableRange):
+        parse_range(header, 0)
+
+
+class _Body:
+    def __init__(self):
+        self.closed = False
+
+    def iter_chunks(self, size):
+        yield b"abc"
+
+    def close(self):
+        self.closed = True
+
+
+def test_a_storage_stream_is_closed_even_when_never_read():
+    unread = _Body()
+    BodyStream(unread).close()  # what Django does after a HEAD or a dropped client
+    assert unread.closed
+    read = _Body()
+    assert b"".join(BodyStream(read)) == b"abc"
+    assert read.closed
+
+
+def test_mp3_needs_a_real_layer_iii_frame_header():
+    assert detect_mime_type(b"\xff\xf3\x48\xc4" + b"\x00" * 8) == "audio/mpeg"  # MPEG-2
+    # A UTF-16 byte order mark and a bad bitrate index start with FF Ex too: not MP3.
+    assert detect_mime_type("Hello".encode("utf-16")) != "audio/mpeg"
+    assert detect_mime_type(b"\xff\xfb\xf0\x00" + b"\x00" * 8) != "audio/mpeg"

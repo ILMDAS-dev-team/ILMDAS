@@ -44,15 +44,28 @@ class StoredFile:
 CHUNK_SIZE = 64 * 1024
 
 
-def _chunks(body) -> Iterator[bytes]:
-    """Yield an S3 body in chunks, closing it at the end or when the client goes away."""
-    try:
-        yield from body.iter_chunks(CHUNK_SIZE)
-    except Exception as exc:
-        logger.error("S3 stream failed: %s", exc)
-        raise ObjectStorageError(f"Could not read object: {exc}") from exc
-    finally:
-        body.close()
+class BodyStream:
+    """An S3 body as an iterable of chunks with ``close()``.
+
+    Django calls ``close()`` on streamed content when the response ends, even if it was
+    never read (a HEAD request, or a client that went away first), so the pooled S3
+    connection is always released. A plain generator would only close once started.
+    """
+
+    def __init__(self, body) -> None:
+        self._body = body
+
+    def __iter__(self) -> Iterator[bytes]:
+        try:
+            yield from self._body.iter_chunks(CHUNK_SIZE)
+        except Exception as exc:
+            logger.error("S3 stream failed: %s", exc)
+            raise ObjectStorageError(f"Could not read object: {exc}") from exc
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        self._body.close()
 
 
 class ObjectStorage:
@@ -172,7 +185,7 @@ class ObjectStorage:
 
     def open_private_range(
         self, object_key: str, start: int | None = None, end: int | None = None
-    ) -> Iterator[bytes]:
+    ) -> BodyStream:
         """Stream a private object, or the inclusive byte range ``start``..``end`` of it.
 
         The caller validates the range against the stored size first. Chunks are
@@ -187,7 +200,7 @@ class ObjectStorage:
         except Exception as exc:
             logger.error("S3 get_object failed for key %s: %s", object_key, exc)
             raise ObjectStorageError(f"Could not read object: {exc}") from exc
-        return _chunks(body)
+        return BodyStream(body)
 
     def checksum_private(self, object_key: str) -> tuple[str, int]:
         """The stored object's SHA-256 and size, read in chunks (fixity checks)."""

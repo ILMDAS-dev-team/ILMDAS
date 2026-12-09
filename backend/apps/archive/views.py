@@ -102,7 +102,9 @@ class DigitalObjectViewSet(viewsets.ModelViewSet):
         obj = self.get_object()
         if not obj.has_file:
             raise Http404
-        return delivery.stream_response(obj, request.headers.get("Range", ""))
+        return delivery.stream_response(
+            obj, request.headers.get("Range", ""), head=request.method == "HEAD"
+        )
 
     @action(detail=False, methods=["get"], url_path="metadata")
     def metadata(self, request):
