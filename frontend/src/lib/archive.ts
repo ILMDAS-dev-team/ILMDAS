@@ -12,14 +12,17 @@ import { ROLE_DIGITAL_ARCHIVIST, ROLE_SYSTEM_ADMINISTRATOR } from "@/lib/roles"
 export type ObjectKind = "pdf" | "epub" | "image" | "audio" | "video"
 export type ObjectRole = "access" | "master"
 export type ObjectStatus = "pending" | "complete" | "failed"
+export type OcrStatus = "none" | "pending" | "approved"
 
 export type DigitalObject = {
   id: number
   identifier: string
   resource: number
   resource_identifier: string
+  resource_title: string
   kind: ObjectKind
   kind_label: string
+  role_label: string
   role: ObjectRole
   label: string
   sequence: number
@@ -32,13 +35,56 @@ export type DigitalObject = {
   status_label: string
   failure_reason: string
   duration_seconds: number | null
+  pages: number | null
+  width: number | null
+  height: number | null
   access_level: "" | "public" | "member" | "restricted"
   effective_access_level: "public" | "member" | "restricted"
   rights_statement: string
   attribution: string
   source_url: string
+  watermark_required: boolean
+  ocr_status: OcrStatus
+  ocr_status_label: string
+  /** Typed or corrected text. Readers only see it once approved (ILMDAS-60). */
+  transcript: string
+  ocr_reviewed_at: string | null
+  ocr_reviewed_by_name: string
   fixity_ok: boolean | null
+  fixity_checked_at: string | null
   is_deliverable: boolean
+  updated_at: string
+}
+
+/** What an archivist may change after registering: the file itself goes through upload. */
+export type ObjectDetails = Partial<
+  Pick<
+    DigitalObject,
+    | "label"
+    | "role"
+    | "sequence"
+    | "access_level"
+    | "watermark_required"
+    | "rights_statement"
+    | "attribution"
+    | "source_url"
+  >
+>
+
+export type WorkspaceFilters = {
+  q?: string
+  status?: ObjectStatus | ""
+  kind?: ObjectKind | ""
+  ocr_status?: OcrStatus | ""
+  fixity?: "ok" | "mismatch" | "unchecked" | ""
+  page?: number
+}
+
+export type ObjectPage = {
+  count: number
+  page: number
+  total_pages: number
+  results: DigitalObject[]
 }
 
 /** Roles that may register objects and upload files (ILMDAS-56). */
@@ -62,6 +108,56 @@ export function fetchObjects(resourceId: number): Promise<DigitalObject[]> {
   return getJson<DigitalObject[]>(
     `${OBJECTS}?resource=${resourceId}`,
     "The digital files could not be loaded."
+  )
+}
+
+/** The Archive workspace list: every object, newest change first, 25 a page. */
+export function fetchWorkspace(filters: WorkspaceFilters): Promise<ObjectPage> {
+  const params = new URLSearchParams()
+  for (const [name, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== "" && !(name === "page" && value === 1)) {
+      params.set(name, String(value))
+    }
+  }
+  const query = params.toString()
+  return getJson<ObjectPage>(
+    `${OBJECTS}${query ? `?${query}` : ""}`,
+    "The archive objects could not be loaded."
+  )
+}
+
+export function fetchObject(id: number): Promise<DigitalObject> {
+  return getJson<DigitalObject>(`${OBJECTS}${id}/`, "The digital file could not be loaded.")
+}
+
+export function updateObject(id: number, details: ObjectDetails): Promise<DigitalObject> {
+  return sendJson<DigitalObject>(
+    `${OBJECTS}${id}/`,
+    details,
+    "The details could not be saved.",
+    "PATCH"
+  )
+}
+
+/** Save typed or corrected text. It waits for review before anyone can search it. */
+export function saveTranscript(id: number, transcript: string): Promise<DigitalObject> {
+  return sendJson<DigitalObject>(
+    `${OBJECTS}${id}/transcript/`,
+    { transcript },
+    "The text could not be saved."
+  )
+}
+
+export function approveTranscript(id: number): Promise<DigitalObject> {
+  return sendJson<DigitalObject>(`${OBJECTS}${id}/approve/`, {}, "The text could not be approved.")
+}
+
+/** Recompute the stored file's checksum and compare it with the one taken at upload. */
+export function checkFixity(id: number): Promise<DigitalObject> {
+  return sendJson<DigitalObject>(
+    `${OBJECTS}${id}/fixity/`,
+    {},
+    "The file could not be checked. Try again shortly."
   )
 }
 

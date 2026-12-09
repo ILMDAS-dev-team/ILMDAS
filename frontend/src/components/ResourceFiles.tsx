@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react"
 import { useOptionalAuth } from "@/context/AuthContext"
 import { errorMessage } from "@/lib/apiErrors"
@@ -233,6 +234,7 @@ export function ResourceFiles({
               {item.status === "failed" && item.failure_reason ? (
                 <span className="catalogue-error">{item.failure_reason}</span>
               ) : null}
+              <Link href={`/staff/archive/${item.id}`}>Open in Archive</Link>
               {canUpload ? (
                 <span className="resource-files-actions">
                   {item.status !== "complete" ? (

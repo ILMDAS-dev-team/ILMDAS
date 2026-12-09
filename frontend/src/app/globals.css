@@ -5816,3 +5816,305 @@ a.catalogue-subject:hover {
     padding: 22px 20px;
   }
 }
+
+/* Scan viewer (Figma "Archive review"): dark stage, zoom, pages, watermark overlay. */
+.scan-viewer {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--home-green-deep, #06332b);
+  color: #fff;
+}
+
+.scan-viewer:focus-visible {
+  outline: 3px solid var(--home-gold, #f4bb45);
+  outline-offset: 3px;
+}
+
+.scan-viewer-stage {
+  height: min(72vh, 760px);
+  overflow: auto;
+  background: #111;
+}
+
+.scan-viewer:fullscreen .scan-viewer-stage {
+  flex: 1;
+  height: auto;
+}
+
+.scan-viewer-canvas {
+  position: relative;
+  min-width: 100%;
+  margin: 0 auto;
+}
+
+.scan-viewer-canvas img {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+
+.scan-viewer-watermark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: space-around;
+  justify-content: space-around;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.scan-viewer-watermark span {
+  padding: 2rem 1rem;
+  transform: rotate(-30deg);
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
+  white-space: nowrap;
+}
+
+.scan-viewer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.9rem;
+}
+
+.scan-viewer-group {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.scan-viewer-bar button {
+  min-width: 2.25rem;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.scan-viewer-bar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.scan-viewer-page {
+  min-width: 7rem;
+  text-align: center;
+}
+
+/* Public item: scans with the approved transcription beside them. */
+.archive-scans {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
+  gap: 1.25rem;
+  scroll-margin-top: 96px;
+}
+
+.archive-scans-text {
+  max-height: calc(min(72vh, 760px) + 3.5rem);
+  overflow: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--home-border, #d2e5db);
+  border-radius: 16px;
+  background: var(--home-surface, #fff);
+}
+
+.archive-scans-text h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+.archive-scans-note {
+  color: var(--home-muted, #52685f);
+  font-size: 0.875rem;
+}
+
+.archive-scans-body {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+
+/* Staff Archive workspace and review page. */
+.archive-workspace,
+.archive-review {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.archive-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-end;
+}
+
+.archive-filters label,
+.archive-register label,
+.archive-details label,
+.archive-text-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.875rem;
+}
+
+.archive-filters input,
+.archive-filters select,
+.archive-register input,
+.archive-register select,
+.archive-details input,
+.archive-details select,
+.archive-text-label textarea {
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--staff-line, #e2e8f0);
+  border-radius: 8px;
+  font: inherit;
+}
+
+.archive-filters input[type="search"] {
+  min-width: 16rem;
+}
+
+.archive-register,
+.archive-details fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.archive-details fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.archive-check {
+  flex-direction: row !important;
+  align-items: center;
+}
+
+.archive-table-wrap {
+  overflow-x: auto;
+}
+
+.archive-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.archive-table th,
+.archive-table td {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--staff-line, #e2e8f0);
+  text-align: left;
+  vertical-align: top;
+}
+
+.archive-cell-sub {
+  display: block;
+  margin-top: 0.2rem;
+}
+
+.archive-chip {
+  display: inline-block;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.archive-chip + .archive-chip,
+td > a + .archive-chip {
+  margin-left: 0.4rem;
+}
+
+.archive-chip-ok {
+  background: #e3f4ea;
+  color: #17603a;
+}
+
+.archive-chip-warn {
+  background: #fff3d6;
+  color: #8a5a00;
+}
+
+.archive-chip-bad {
+  background: #fde7e7;
+  color: #a32020;
+}
+
+.archive-chip-muted {
+  background: #eef1f4;
+  color: #4b5563;
+}
+
+.archive-pages {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.archive-review-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(18rem, 2fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.archive-review-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.archive-review-cards h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+.archive-review-media,
+.archive-review-pdf {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 16px;
+  background: #111;
+}
+
+.archive-review-pdf {
+  height: min(78vh, 820px);
+}
+
+.archive-review-empty {
+  display: grid;
+  min-height: 18rem;
+  place-items: center;
+  border-radius: 16px;
+  background: #111;
+  color: #fff;
+}
+
+.archive-hash {
+  font-family: ui-monospace, monospace;
+}
+
+@media (max-width: 960px) {
+  .archive-scans,
+  .archive-review-layout {
+    grid-template-columns: 1fr;
+  }
+}

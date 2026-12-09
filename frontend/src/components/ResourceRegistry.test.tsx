@@ -384,8 +384,21 @@ const pdfObject: DigitalObject = {
   rights_statement: "",
   attribution: "",
   source_url: "",
+  resource_title: "Water and land",
+  role_label: "Access copy",
+  pages: null,
+  width: null,
+  height: null,
+  watermark_required: false,
+  ocr_status: "none",
+  ocr_status_label: "No text",
+  transcript: "",
+  ocr_reviewed_at: null,
+  ocr_reviewed_by_name: "",
   fixity_ok: true,
+  fixity_checked_at: null,
   is_deliverable: true,
+  updated_at: "2026-12-01T10:00:00Z",
 }
 
 test("a saved record takes a cover, stored at once", async () => {
