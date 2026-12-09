@@ -111,6 +111,55 @@ class UserSummarySerializer(ContactVisibilitySerializerMixin, serializers.ModelS
         return role_list(obj)
 
 
+class StaffAccountSerializer(ContactVisibilitySerializerMixin, serializers.ModelSerializer):
+    """Serializer for staff accounts list and staff account management."""
+
+    roles = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "username",
+            "email",
+            "first_name",
+            "last_name",
+            "status",
+            "roles",
+            "created_at",
+        ]
+
+    def get_roles(self, obj):
+        return role_list(obj)
+
+
+class StaffAccountUpdateSerializer(serializers.ModelSerializer):
+    """Editable profile fields of an existing staff account.
+
+    Username is deliberately read-only: it identifies the account and changing it
+    would break the invite links and audit trail. Every other supported profile field
+    can be edited by a system administrator.
+    """
+
+    class Meta:
+        model = User
+        fields = ["first_name", "last_name", "email"]
+        extra_kwargs = {
+            "first_name": {"required": True, "allow_blank": False},
+            "last_name": {"required": False, "allow_blank": True},
+            "email": {"required": True, "allow_blank": False},
+        }
+
+    def validate_email(self, value: str) -> str:
+        email = value.strip()
+        matches = User.objects.filter(email__iexact=email)
+        if self.instance is not None:
+            matches = matches.exclude(pk=self.instance.pk)
+        if matches.exists():
+            raise serializers.ValidationError("Another account already uses this email address.")
+        return email
+
+
 # Authentication Serializers (custom User model)
 
 
