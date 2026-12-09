@@ -283,7 +283,7 @@ export function ResourceFiles({
               value={label}
               onChange={(event) => setLabel(event.target.value)}
               placeholder="e.g. Part 1"
-              maxLength={200}
+              maxLength={120}
               disabled={busy}
             />
           </label>
