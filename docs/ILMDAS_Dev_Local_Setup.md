@@ -164,6 +164,67 @@ must allow the largest one. The backend now needs `mutagen` (read audio and vide
 length): rebuild the image after pulling (`docker compose -f docker-compose.dev.yml
 build backend`).
 
+#### Real demo content (open-licence media)
+
+`--media` attaches real, openly licensed files to the demo records, so a client can read,
+watch and listen during a presentation:
+
+```powershell
+docker compose -f docker-compose.dev.yml exec backend python manage.py seed_demo_catalogue --with-accounts --media
+```
+
+| Record | Files | Licence |
+|---|---|---|
+| `DEMO-0003` A History of Ethiopia, Nubia and Abyssinia (Budge) | PDF book | Public domain |
+| `DEMO-0006` Mallattoolee COVID-19 (Afaan Oromoo leaflet) | PDF | Public domain |
+| `DEMO-0012` A Grammar of the Galla Language (Tutschek, 1845) | PDF book | Public domain |
+| `DEMO-0020` Buna Qalaa: Traditional Coffee Roasting | Video, 30 s | CC BY-SA 4.0 |
+| `DEMO-0021` Oromo Talk Show with Habtamu Lamu (members) | Video, 3 min | CC BY 3.0 |
+| `DEMO-0023` Historical National Anthems of Ethiopia | 2 recordings | Public domain |
+| `DEMO-0025` Speeches of Emperor Haile Selassie I (members) | 2 recordings | Public domain |
+| `DEMO-0027` Map of Abyssinia and the Source of the Nile (1790) | Map scan | Public domain |
+| `DEMO-0028` Haile Selassie in His Study, Addis Ababa (c. 1942) | Photograph | Public domain |
+| `DEMO-0029` Four Gospels in Ge'ez (13th century) | 2 page images | CC BY-SA 4.0 |
+
+- The list, with each file's source page, author and checksum, is in
+  `backend/apps/catalogue/demo_media/manifest.json`. All files come from Wikimedia
+  Commons; the item page shows each file's licence and source.
+- The first run downloads about 90 MB into `backend/.demo-media/` (not committed) and
+  checks each file against the checksum Commons publishes. Later runs reuse it and add
+  nothing new. Wikimedia limits download speed: the command pauses between files and
+  retries when asked to wait, so the first run can take a few minutes. A file that still
+  fails is skipped with a warning; run the command again later to fetch it.
+- Without a network connection the records still load, with their generated PDFs.
+
+#### Uploading IQQO's own files
+
+Only a **Digital Archivist** or **System Administrator** may add files (ILMDAS-56).
+
+- **Live, in the browser:** sign in as `demo_archivist`, open **Staff → Catalogue**, edit
+  a record, and under **Digital files** choose the file type, pick a file from the computer
+  and watch the upload progress. The server checks the real type, size and SHA-256. Once
+  the record is published the file opens on the public item page straight away.
+- **Before the demo, from a folder:** put the files and a `files.csv` in a folder inside
+  the backend directory (for example `backend/iqqo-media/`, which the container sees as
+  `/app/iqqo-media/`), then run:
+
+  ```powershell
+  docker compose -f docker-compose.dev.yml exec backend python manage.py import_media /app/iqqo-media
+  ```
+
+  `files.csv` has one row per file. Only `file`, `title` and `kind` are required:
+
+  ```csv
+  file,title,kind,creator,type,year,language,category,access_level,label,description,rights_statement,attribution
+  gadaa.mp4,Gadaa Lecture,video,IQQO,video,2024,om,history,member,,A lecture on the Gadaa system,© IQQO,
+  songs-a.mp3,Weedduu Oromoo,audio,IQQO,audio,2023,om,literature,public,Side A,,© IQQO,
+  ```
+
+  `kind` is `pdf`, `epub`, `image`, `audio` or `video`. A row joins the record with the
+  same `identifier`, or else the same title; otherwise a record is created and
+  published. Running it again skips files a record already has. A bad row is reported
+  and the rest still load. Keep IQQO's files out of git.
+
 To show the catalogue without a backend, start the frontend with
 `NEXT_PUBLIC_CATALOGUE_SOURCE=sample`. It then reads built-in sample data and shows a
 "Demo data" label.

@@ -207,6 +207,10 @@ def upload_file(
         raise ValidationError({"file": [f"Upload a {KIND_FORMATS[obj.kind]} file."]})
     mime, extension = served
 
+    # Read before storing: boto3 closes the file once it is uploaded.
+    duration = _duration_seconds(uploaded) if obj.kind in (K.AUDIO, K.VIDEO) else None
+    uploaded.seek(0)
+
     storage = storage or ObjectStorage()
     key = f"archive/{obj.resource.identifier}/{obj.identifier}/{uuid.uuid4().hex}.{extension}"
     try:
@@ -222,7 +226,6 @@ def upload_file(
             {"sha256": ["The uploaded file does not match its checksum. Upload it again."]}
         )
 
-    duration = _duration_seconds(uploaded) if obj.kind in (K.AUDIO, K.VIDEO) else None
     now = timezone.now()
     with transaction.atomic():
         locked = DigitalObject.objects.select_for_update().get(pk=obj.pk)
