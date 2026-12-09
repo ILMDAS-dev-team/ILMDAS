@@ -7,11 +7,16 @@ matched on their ``DEMO-*`` identifiers and updated in place.
     python manage.py seed_demo_catalogue --with-accounts  # plus plans and demo users
     python manage.py seed_demo_catalogue --reset          # delete DEMO-* records first
     python manage.py seed_demo_catalogue --no-files       # skip covers and PDFs (no MinIO)
+    python manage.py seed_demo_catalogue --media          # plus real open-licence media
 
 Most demo e-books get a small generated PDF, stored as a digital object like an
 archivist's upload, and many get a cover. A few are left without, to show "Digital copy
 coming soon" and the cover placeholder. The printed books get physical copies with call
 numbers and shelf locations.
+
+With --media, the real works some records describe get their files (about 90 MB, listed
+in ``demo_media/manifest.json``): three public-domain books, two videos, four recordings,
+a map, a photograph and two manuscript pages, each with its licence and source.
 
 Demo users (password from --password, default below):
 - demo_librarian: catalogue staff; approves the demo membership.
@@ -22,10 +27,12 @@ Demo users (password from --password, default below):
 
 from __future__ import annotations
 
+import json
 import struct
 import zlib
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from django.conf import settings
@@ -36,6 +43,7 @@ from django.utils import timezone
 
 from apps.accounts.constants import ROLE_DIGITAL_ARCHIVIST, ROLE_LIBRARIAN
 from apps.accounts.models import Role, User, UserRole, seed_roles
+from apps.archive import media_import
 from apps.archive import services as archive
 from apps.archive.models import DigitalObject
 from apps.catalogue import services as catalogue
@@ -59,12 +67,13 @@ RECORDS: list[tuple[str, str, str, str, str, str, str, str]] = [
      "A short history of the Oromo people from early times to the present, written for general readers."),
     ("The Gadaa System Explained", "Asmarom Legesse", R.EBOOK, "2006", "en", C.HISTORY, A.MEMBER,
      "How generation grades, assemblies and elections worked in the Gadaa system."),
-    ("ታሪክ ዘኢትዮጵያ", "Tekle Tsadik Mekuria", R.EBOOK, "1998", "am", C.HISTORY, A.MEMBER,
-     "A classic survey of Ethiopian history from the Aksumite period onwards."),
+    ("A History of Ethiopia, Nubia and Abyssinia", "E. A. Wallis Budge", R.EBOOK, "1928", "en", C.HISTORY, A.MEMBER,
+     "Budge's survey of Ethiopian and Nubian history from ancient times to the twentieth century."),
     ("Introduction to Programming with Python", "Abebe Kebede", R.EBOOK, "2022", "en", C.COMPUTER_SCIENCE, A.PUBLIC,
      "A first course in programming, with exercises after each chapter."),
     ("Database Systems for Libraries", "Hana Tesfaye", R.EBOOK, "2021", "en", C.COMPUTER_SCIENCE, A.MEMBER, ""),
-    ("Barnoota Saayinsii Kutaa 9", "Ministry of Education", R.EBOOK, "2020", "om", C.SCIENCE, A.PUBLIC, ""),
+    ("Mallattoolee COVID-19", "U.S. Centers for Disease Control and Prevention", R.EBOOK, "2020", "om", C.SCIENCE,
+     A.PUBLIC, "A health leaflet in Afaan Oromoo on the symptoms of COVID-19 and when to get care."),
     ("Basic Chemistry for Secondary Schools", "Tadesse Bekele", R.EBOOK, "2017", "en", C.SCIENCE, A.MEMBER, ""),
     ("Oduu Durii: Collected Folk Tales", "Gemechu Megerssa", R.EBOOK, "2015", "om", C.LITERATURE, A.PUBLIC,
      "Folk tales told across Oromia, collected with notes on where each was heard."),
@@ -72,8 +81,9 @@ RECORDS: list[tuple[str, str, str, str, str, str, str, str]] = [
      "The much-loved Amharic novel of love and social change in early twentieth-century Gojjam."),
     ("Things Fall Apart", "Chinua Achebe", R.BOOK, "1958", "en", C.LITERATURE, A.PUBLIC, ""),
     ("Society and Change in Ethiopia", "Bahru Zewde", R.EBOOK, "2002", "en", C.SOCIAL_SCIENCES, A.MEMBER, ""),
-    ("Galmee Jechootaa Afaan Oromoo", "Oromia Language Bureau", R.EBOOK, "2018", "om", C.REFERENCE, A.PUBLIC,
-     "An Afaan Oromoo dictionary with English equivalents and example sentences."),
+    ("A Grammar of the Galla Language", "Karl Tutschek", R.EBOOK, "1845", "en", C.REFERENCE, A.PUBLIC,
+     "One of the first printed grammars of Afaan Oromoo. \"Galla\" is an old outsiders' name for the Oromo, "
+     "now considered offensive; it is kept here only as the book's original title."),
     ("Research Methods Handbook", "Addis Ababa University", R.EBOOK, "2016", "en", C.REFERENCE, A.RESTRICTED, ""),
     ("Networks and the Internet", "Samuel Girma", R.EBOOK, "2023", "en", C.COMPUTER_SCIENCE, A.PUBLIC, ""),
     ("Ethiopian Journal of Science", "Ethiopian Academy of Sciences", R.JOURNAL, "2024", "en", C.SCIENCE, A.PUBLIC, ""),
@@ -81,19 +91,25 @@ RECORDS: list[tuple[str, str, str, str, str, str, str, str]] = [
     ("Afaan Oromoo in Primary Schools", "Chaltu Gudina", R.THESIS, "2021", "om", C.SOCIAL_SCIENCES, A.MEMBER, ""),
     ("Annual Library Statistics Report", "ILMDAS Library", R.REPORT, "2025", "en", C.REFERENCE, A.PUBLIC, ""),
     ("Journal of Oromo Studies", "Oromo Studies Association", R.JOURNAL, "2022", "en", C.HISTORY, A.MEMBER, ""),
-    ("Coffee Ceremony: A Documentary", "Finfinne Films", R.VIDEO, "2020", "om", C.SOCIAL_SCIENCES, A.PUBLIC,
-     "The coffee ceremony filmed in three households, with the families explaining each step."),
-    ("Lectures on Ethiopian History, Part 1", "Addis Ababa University", R.VIDEO, "2019", "en", C.HISTORY, A.MEMBER, ""),
+    ("Buna Qalaa: Traditional Coffee Roasting", "Keria T", R.VIDEO, "2026", "om", C.SOCIAL_SCIENCES, A.PUBLIC,
+     "The coffee roasting ceremony, Buna Qalaa, filmed step by step. Among the Borana Oromo it is "
+     "a central sign of hospitality."),
+    ("Oromo Talk Show with Habtamu Lamu", "Qaanqee Show", R.VIDEO, "2017", "om", C.SOCIAL_SCIENCES, A.MEMBER,
+     "An Afaan Oromoo television talk show."),
     ("ሳይንስ ለልጆች", "EBC", R.VIDEO, "2021", "am", C.SCIENCE, A.PUBLIC, ""),
-    ("Weedduu Oromoo: Traditional Songs", "Oromia Culture Bureau", R.AUDIO, "2018", "om", C.LITERATURE, A.PUBLIC,
-     "Recordings of work songs, wedding songs and lullabies from across Oromia."),
+    ("Historical National Anthems of Ethiopia", "Kevork Nalbandian and others", R.AUDIO, "1930", "am", C.HISTORY,
+     A.PUBLIC, "Two recordings: the imperial anthem sung from 1930 to 1974, and the anthem of 1975 to 1992."),
     ("Fikir Eske Mekabir (Audiobook)", "Haddis Alemayehu", R.AUDIOBOOK, "2020", "am", C.LITERATURE, A.MEMBER, ""),
-    ("Oral Histories of Jimma", "Jimma University", R.AUDIO, "2017", "om", C.HISTORY, A.MEMBER, ""),
+    ("Speeches of Emperor Haile Selassie I", "Imperial Ethiopian Government", R.AUDIO, "1955", "am", C.HISTORY,
+     A.MEMBER, "The 1955 address on constitutional reform and the 1968 United Nations Day speech on human rights."),
     ("Letters of Abba Jifar II", "Abba Jifar II", R.MANUSCRIPT, "1890", "om", C.HISTORY, A.RESTRICTED,
      "Court letters from the Kingdom of Jimma, digitised from the originals."),
-    ("Map of Oromia Regional State", "Ethiopian Mapping Agency", R.MAP, "2010", "en", C.REFERENCE, A.PUBLIC, ""),
-    ("Photographs of Finfinne, 1950s", "", R.DIGITAL_OBJECT, "1955", "en", C.HISTORY, A.PUBLIC, ""),
-    ("Old Ge'ez Prayer Book", "", R.MANUSCRIPT, "1700", "am", C.LITERATURE, A.MEMBER, ""),
+    ("Map of Abyssinia and the Source of the Nile", "James Bruce", R.MAP, "1790", "en", C.REFERENCE, A.PUBLIC,
+     "Bruce's map of his travels, centred on Lake Tana, from Gondar south to the springs of the Blue Nile."),
+    ("Haile Selassie in His Study, Addis Ababa", "U.S. Office of War Information", R.DIGITAL_OBJECT, "1942", "en",
+     C.HISTORY, A.PUBLIC, "A wartime press photograph of the Emperor at the palace, from the Library of Congress."),
+    ("Four Gospels in Ge'ez (Tetraevangelion)", "", R.MANUSCRIPT, "", "am", C.LITERATURE, A.PUBLIC,
+     "Two openings of a thirteenth-century Gospel book written in Ge'ez."),
     ("Library Volunteer Guide", "ILMDAS Library", R.OTHER, "2024", "en", C.OTHER, A.PUBLIC, ""),
 ]  # fmt: skip
 
@@ -109,6 +125,14 @@ COPIES = [
     (9, "C2", "892.81 HAD", "Main reading room", "Shelf A-12", PhysicalItem.Status.ON_LOAN),
     (10, "C1", "823.914 ACH", "Main reading room", "Shelf B-03", PhysicalItem.Status.AVAILABLE),
 ]
+
+# Open-licence files for the demo records (--media): source, checksum, licence, author.
+MEDIA_MANIFEST = Path(__file__).resolve().parents[2] / "demo_media" / "manifest.json"
+
+
+def media_manifest() -> list[dict[str, Any]]:
+    return json.loads(MEDIA_MANIFEST.read_text(encoding="utf-8"))["files"]
+
 
 COVER_COLOURS: dict[str, tuple[int, int, int]] = {
     C.HISTORY: (10, 69, 58),
@@ -209,6 +233,14 @@ class Command(BaseCommand):
             action="store_true",
             help="Skip covers and PDFs (when object storage is not running).",
         )
+        parser.add_argument(
+            "--media",
+            action="store_true",
+            help=(
+                "Also attach the open-licence books, videos, recordings and scans listed in "
+                "demo_media/manifest.json. Downloaded once into backend/.demo-media/."
+            ),
+        )
 
     def _delete_stored(self, keys: list[str]) -> None:
         """Remove the reset records' files and covers from storage, after the rows are gone."""
@@ -226,6 +258,8 @@ class Command(BaseCommand):
     def handle(self, *args: Any, **options: Any) -> None:
         if not settings.DEBUG:
             raise CommandError("Demo data is for development only: DEBUG must be on.")
+        if options["media"] and options["no_files"]:
+            raise CommandError("--media needs object storage: leave out --no-files.")
 
         stale_keys: list[str] = []
         with transaction.atomic():
@@ -253,6 +287,8 @@ class Command(BaseCommand):
 
         if not options["no_files"]:
             self._files(librarian)
+        if options["media"]:
+            self._media(librarian)
         self.stdout.write(
             self.style.SUCCESS(f"Demo catalogue ready: {created} new, {self._total()} in all.")
         )
@@ -348,6 +384,45 @@ class Command(BaseCommand):
                 )
                 return
         self.stdout.write(f"Added {added} covers and PDFs.")
+
+    def _media(self, librarian: User | None) -> None:
+        """Attach the manifest's open-licence files, each with its licence and source.
+
+        Files are fetched once into ``backend/.demo-media/`` and checked against the
+        checksum Wikimedia Commons publishes. A file that cannot be fetched is skipped with
+        a warning; the rest still load. Running again adds nothing new.
+        """
+        uploader = User.objects.filter(username="demo_archivist").first() or librarian
+        cache = Path(settings.BASE_DIR) / ".demo-media"
+        added = skipped = 0
+        for entry in media_manifest():
+            resource = Resource.objects.get(identifier=f"{DEMO_PREFIX}{entry['row']:04d}")
+            try:
+                path = media_import.download(
+                    entry["url"],
+                    cache / f"{entry['sha1']}-{entry['file_name']}",
+                    sha1=entry["sha1"],
+                )
+                _, uploaded = media_import.attach(
+                    resource,
+                    path,
+                    kind=entry["kind"],
+                    actor=uploader,
+                    label=entry["label"],
+                    file_name=entry["file_name"],
+                    rights={key: entry[key] for key in media_import.RIGHTS_FIELDS},
+                    duration_seconds=entry["duration_seconds"],
+                    replace_placeholder=entry["kind"] == DigitalObject.Kind.PDF,
+                )
+            except media_import.DownloadError as exc:
+                self.stderr.write(f"Skipped {entry['file_name']}: {exc}")
+                skipped += 1
+                continue
+            except ServiceUnavailable:
+                self.stderr.write("Object storage is not reachable: demo media was skipped.")
+                return
+            added += uploaded
+        self.stdout.write(f"Added {added} open-licence files ({skipped} skipped).")
 
     def _user(self, username: str, first: str, last: str, password: str, *roles: str) -> User:
         user, _ = User.objects.get_or_create(

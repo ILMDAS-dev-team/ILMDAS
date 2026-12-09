@@ -40,3 +40,7 @@ Thumbs.db
 # Local backups
 /backups/
 .andromity/
+
+# Open-licence demo media, downloaded by seed_demo_catalogue --media
+backend/.demo-media/
+backend/iqqo-media/
