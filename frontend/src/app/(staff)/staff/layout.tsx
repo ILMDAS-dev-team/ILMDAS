@@ -5,7 +5,7 @@ import { redirect, usePathname } from "next/navigation"
 import { useEffect, useState, type ReactNode } from "react"
 import { useAuth } from "@/context/AuthContext"
 import AccessDenied from "@/components/AccessDenied"
-import { LanguageSlot } from "@/components/LanguageSlot"
+import { StaffIcon } from "@/components/StaffIcon"
 import {
   ROLE_DIGITAL_ARCHIVIST,
   ROLE_LIBRARIAN,
@@ -16,19 +16,19 @@ import {
 } from "@/lib/roles"
 
 const baseLinks = [
-  { href: "/staff", label: "Home" },
-  { href: "/staff/catalogue", label: "Catalogue" },
-  { href: "/staff/circulation", label: "Circulation" },
-  { href: "/staff/membership", label: "Membership" },
-  { href: "/staff/membership/reference-data", label: "Member categories" },
-  { href: "/staff/archive", label: "Archive" },
-  { href: "/staff/publishing", label: "Publishing" },
-  { href: "/staff/reports", label: "Reports" },
-  { href: "/staff/administration", label: "Administration" },
-  { href: "/staff/accounts", label: "Staff accounts" },
-  { href: "/staff/audit", label: "Audit log" },
-  { href: "/staff/status", label: "IIIF status" },
-  { href: "/logout", label: "Sign out" },
+  { href: "/staff", label: "Dashboard", icon: "dashboard" },
+  { href: "/staff/catalogue", label: "Catalogue", icon: "catalogue" },
+  { href: "/staff/circulation", label: "Circulation", icon: "circulation" },
+  { href: "/staff/membership", label: "Membership", icon: "membership" },
+  { href: "/staff/membership/reference-data", label: "Member categories", icon: "tags" },
+  { href: "/staff/archive", label: "Archive", icon: "archive" },
+  { href: "/staff/publishing", label: "Publishing", icon: "publishing" },
+  { href: "/staff/reports", label: "Reports", icon: "reports" },
+  { href: "/staff/administration", label: "Administration", icon: "administration" },
+  { href: "/staff/accounts", label: "Staff accounts", icon: "accounts" },
+  { href: "/staff/audit", label: "Audit log", icon: "audit" },
+  { href: "/staff/status", label: "IIIF status", icon: "status" },
+  { href: "/logout", label: "Sign out", icon: "signout" },
 ]
 
 const ADMIN_ONLY_LINKS = new Set([
@@ -123,14 +123,12 @@ export default function StaffLayout({ children }: { children: ReactNode }) {
                 className={active ? "active" : undefined}
                 aria-current={active ? "page" : undefined}
               >
-                {link.label}
+                <StaffIcon name={link.icon} className="staff-nav-icon" />
+                <span>{link.label}</span>
               </Link>
             )
           })}
         </nav>
-        <div className="staff-sidebar-footer">
-          <LanguageSlot />
-        </div>
       </aside>
       <main className="staff-main">{children}</main>
     </div>
