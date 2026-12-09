@@ -108,6 +108,35 @@ def _decide_level(reader: ReaderContext, resource: Resource, level: str) -> Acce
     return AccessDecision(False, NOT_IN_PLAN)
 
 
+def _level_q(reader: ReaderContext, level_field: str) -> Q:
+    """The database form of ``_decide_level`` for a non-staff reader."""
+    allowed = Q(**{level_field: Resource.AccessLevel.PUBLIC})
+    plan = reader.plan
+    if plan is None:
+        return allowed
+    if plan.restricted_archive_access:
+        allowed |= Q(**{level_field: Resource.AccessLevel.RESTRICTED})
+    subjects = plan.covered_subjects or []
+    if subjects:
+        allowed |= Q(
+            **{level_field: Resource.AccessLevel.MEMBER, "resource__category__in": subjects}
+        )
+    return allowed
+
+
+def openable_objects_q(reader: ReaderContext) -> Q:
+    """Digital objects this reader may open: ``decide`` as a filter on DigitalObject.
+
+    Used where a list must not reveal what a reader cannot open, such as search on
+    approved transcripts (ILMDAS-180).
+    """
+    if reader.staff:
+        return Q()
+    record = _level_q(reader, "resource__access_level")
+    own = Q(access_level="") | _level_q(reader, "access_level")
+    return record & own
+
+
 def can_read(user: Any, resource: Resource) -> AccessDecision:
     """Whether ``user`` (possibly anonymous) may read ``resource``, and why."""
     return decide(reader_context(user), resource)

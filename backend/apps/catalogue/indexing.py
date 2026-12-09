@@ -44,7 +44,19 @@ def resource_document(resource: Resource) -> dict[str, Any]:
         "updated_at": _isoformat(resource.updated_at),
         "created_by": resource.created_by_id,
         "updated_by": resource.updated_by_id,
+        "transcripts": approved_transcripts(resource),
     }
+
+
+def approved_transcripts(resource: Resource) -> str:
+    """The approved text of the record's public files (ILMDAS-53, ILMDAS-60). Text still
+    pending review is never indexed."""
+    from apps.archive.models import DigitalObject, deliverable
+
+    texts = deliverable(resource.digital_objects.all()).filter(
+        ocr_status=DigitalObject.OcrStatus.APPROVED
+    )
+    return "\n\n".join(texts.values_list("transcript", flat=True))
 
 
 def _isoformat(value) -> str | None:

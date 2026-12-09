@@ -8,10 +8,17 @@
 ``GET objects/?resource=<id>`` lists one record's objects.
 ``POST objects/<id>/upload/`` stores the file (multipart ``file``, optional ``sha256``).
 ``GET objects/<id>/content/`` streams it to staff, masters and drafts included.
+``POST objects/<id>/transcript/`` saves the text for review; ``approve/`` puts it in
+search (ILMDAS-60); ``fixity/`` checks the stored file against its checksum.
+
+The list also takes ``q`` (record title or identifier, object identifier), ``kind``,
+``ocr_status`` and ``fixity`` (ok, mismatch or unchecked), for the Archive workspace;
+without ``resource`` the list is paged (``page``).
 """
 
 from __future__ import annotations
 
+from django.db.models import Q
 from django.http import Http404
 from rest_framework import viewsets
 from rest_framework.decorators import action
@@ -22,6 +29,7 @@ from rest_framework.response import Response
 
 from apps.accounts.throttling import UploadRateThrottle
 from apps.catalogue.models import Resource
+from apps.core.pagination import NumberedPagination
 from apps.core.permissions import CanUploadArchiveObject, CanViewObjectDetail
 
 from . import delivery, services
@@ -30,9 +38,19 @@ from .serializers import DigitalObjectSerializer
 
 READ_ACTIONS = ("list", "retrieve", "content", "metadata")
 
+FIXITY_FILTERS = {
+    "ok": {"fixity_ok": True},
+    "mismatch": {"fixity_ok": False},
+    "unchecked": {"fixity_ok__isnull": True},
+}
+
 
 def _options(choices) -> list[dict[str, str]]:
     return [{"value": value, "label": label} for value, label in choices]
+
+
+class WorkspacePagination(NumberedPagination):
+    page_size = 25
 
 
 class DigitalObjectViewSet(viewsets.ModelViewSet):
@@ -45,17 +63,42 @@ class DigitalObjectViewSet(viewsets.ModelViewSet):
             return [IsAuthenticated(), CanViewObjectDetail()]
         return [IsAuthenticated(), CanUploadArchiveObject()]
 
+    @property
+    def paginator(self):
+        """One record's files come as a plain list; the workspace list is paged."""
+        if self.request.query_params.get("resource"):
+            return None
+        if not hasattr(self, "_paginator"):
+            self._paginator = WorkspacePagination()
+        return self._paginator
+
     def get_queryset(self):
-        queryset = DigitalObject.objects.select_related("resource")
+        queryset = DigitalObject.objects.select_related("resource", "ocr_reviewed_by")
         resource = self.request.query_params.get("resource")
         if resource:
             if not resource.isdigit():
                 raise ValidationError({"resource": ["Give a record id."]})
             queryset = queryset.filter(resource_id=int(resource))
-        status = self.request.query_params.get("status")
-        if status:
-            queryset = queryset.filter(status=status)
-        return queryset.order_by("resource_id", "sequence", "id")
+        params = self.request.query_params
+        for field in ("status", "kind", "ocr_status"):
+            if params.get(field):
+                queryset = queryset.filter(**{field: params[field]})
+        fixity = params.get("fixity")
+        if fixity:
+            if fixity not in FIXITY_FILTERS:
+                raise ValidationError({"fixity": ["Use ok, mismatch or unchecked."]})
+            queryset = queryset.filter(**FIXITY_FILTERS[fixity])
+        text = params.get("q", "").strip()
+        if text:
+            queryset = queryset.filter(
+                Q(identifier__icontains=text)
+                | Q(resource__title__icontains=text)
+                | Q(resource__identifier__icontains=text)
+            )
+        if resource:
+            return queryset.order_by("sequence", "id")
+        # The workspace shows the newest work first.
+        return queryset.order_by("-updated_at", "-id")
 
     def perform_create(self, serializer):
         data = dict(serializer.validated_data)
@@ -106,6 +149,27 @@ class DigitalObjectViewSet(viewsets.ModelViewSet):
             obj, request.headers.get("Range", ""), head=request.method == "HEAD"
         )
 
+    @action(detail=True, methods=["post"], url_path="transcript")
+    def transcript(self, request, pk=None):
+        """Save the typed or corrected text; it waits for review (ILMDAS-60)."""
+        text = request.data.get("transcript")
+        if not isinstance(text, str):
+            raise ValidationError({"transcript": ["Give the text."]})
+        obj = services.save_transcript(self.get_object(), text, actor=request.user, request=request)
+        return Response(self.get_serializer(obj).data)
+
+    @action(detail=True, methods=["post"], url_path="approve")
+    def approve(self, request, pk=None):
+        """Approve the text for search (ILMDAS-60, ILMDAS-242)."""
+        obj = services.approve_transcript(self.get_object(), actor=request.user, request=request)
+        return Response(self.get_serializer(obj).data)
+
+    @action(detail=True, methods=["post"], url_path="fixity")
+    def fixity(self, request, pk=None):
+        """Recompute the stored file's SHA-256 and compare it with the recorded one."""
+        obj = services.check_fixity(self.get_object(), actor=request.user, request=request)
+        return Response(self.get_serializer(obj).data)
+
     @action(detail=False, methods=["get"], url_path="metadata")
     def metadata(self, request):
         """Form options, so the workspace uses the same vocabulary as the API."""
@@ -114,6 +178,7 @@ class DigitalObjectViewSet(viewsets.ModelViewSet):
                 "kinds": _options(DigitalObject.Kind.choices),
                 "roles": _options(DigitalObject.Role.choices),
                 "statuses": _options(DigitalObject.Status.choices),
+                "ocr_statuses": _options(DigitalObject.OcrStatus.choices),
                 "access_levels": _options(Resource.AccessLevel.choices),
                 "max_bytes": {kind: services.max_bytes(kind) for kind in DigitalObject.Kind.values},
             }

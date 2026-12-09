@@ -17,7 +17,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from apps.audit.models import record_audit_event
+from apps.audit.models import AuditOutcome, record_audit_event
 from apps.catalogue.models import Resource
 from apps.core.content_type import detect_mime_type
 from apps.core.exceptions import ServiceUnavailable
@@ -92,8 +92,17 @@ def new_object_identifier() -> str:
     return f"DO-{uuid.uuid4().hex[:16].upper()}"
 
 
-def _audit(action: str, actor: Any, obj: DigitalObject, request: Any, **details: Any) -> None:
+def _audit(
+    action: str,
+    actor: Any,
+    obj: DigitalObject,
+    request: Any,
+    *,
+    outcome: str = AuditOutcome.SUCCESS,
+    **details: Any,
+) -> None:
     record_audit_event(
+        outcome=outcome,
         action=action,
         actor=actor,
         object_type="DigitalObject",
@@ -187,24 +196,31 @@ def upload_file(
 ) -> DigitalObject:
     """Store the object's file, replacing any earlier one (ILMDAS-57).
 
-    - A file of the wrong type or over the kind's size limit answers 400; the object is
-      unchanged.
+    - An empty file, one of the wrong type or one over the kind's size limit answers 400
+      and marks a new object failed with the reason; a published file is kept.
+    - Replacing a file sends approved text back to review (pending).
     - If the client sent a checksum and the stored file does not match, the stored copy
       is deleted and the object is marked failed (ILMDAS-211).
     - A storage failure marks the object failed and answers 503, so staff can retry.
     - A failed replacement leaves an object's published file in place.
     """
     limit = max_bytes(obj.kind)
+
+    def refuse(reason: str) -> ValidationError:
+        # Kept on the object so the workspace shows why and offers a retry.
+        _fail(obj, reason, actor=actor, request=request)
+        return ValidationError({"file": [reason]})
+
     if not uploaded.size:
-        raise ValidationError({"file": ["The file is empty."]})
+        raise refuse("The file is empty.")
     if uploaded.size > limit:
-        raise ValidationError({"file": [f"This file must be at most {limit // (1024 * 1024)} MB."]})
+        raise refuse(f"This file must be at most {limit // (1024 * 1024)} MB.")
     uploaded.seek(0)
     detected = detect_mime_type(uploaded.read(4096))
     uploaded.seek(0)
     served = KIND_TYPES[obj.kind].get(detected)
     if served is None:
-        raise ValidationError({"file": [f"Upload a {KIND_FORMATS[obj.kind]} file."]})
+        raise refuse(f"Upload a {KIND_FORMATS[obj.kind]} file.")
     mime, extension = served
 
     # Read before storing: boto3 closes the file once it is uploaded.
@@ -241,10 +257,18 @@ def upload_file(
         locked.failure_reason = ""
         locked.fixity_checked_at = now
         locked.fixity_ok = True
+        # Text approved for the old file may not describe the new one: review it again.
+        text_withdrawn = bool(previous) and locked.ocr_status == DigitalObject.OcrStatus.APPROVED
+        if text_withdrawn:
+            locked.ocr_status = DigitalObject.OcrStatus.PENDING
+            locked.ocr_reviewed_by = None
+            locked.ocr_reviewed_at = None
         locked.updated_by = actor
         locked.save()
     if previous and previous != key:
         storage.delete(previous)
+    if text_withdrawn:
+        _reindex(locked, actor, request)  # the old text leaves search until approved again
     _audit(
         "archive.object.uploaded",
         actor,
@@ -264,3 +288,93 @@ def delete_object(
     _audit("archive.object.deleted", actor, obj, request)
     obj.delete()
     (storage or ObjectStorage()).delete(key)
+
+
+# ---- Text review (ILMDAS-60) and integrity checks (ILMDAS-57) ----
+
+TRANSCRIPT_MAX_CHARS = 200_000
+
+
+def _reindex(obj: DigitalObject, actor: Any, request: Any) -> None:
+    """Refresh the record's search document, which carries its approved text."""
+    from apps.catalogue.indexing import index_resource
+
+    if obj.resource.status == Resource.ResourceStatus.PUBLISHED:
+        index_resource(obj.resource, actor=actor, request=request)
+
+
+def save_transcript(
+    obj: DigitalObject, text: str, *, actor: Any, request: Any = None
+) -> DigitalObject:
+    """Store the object's text for review. New or changed text is pending until an
+    archivist approves it; until then it is never searchable or shown to readers.
+    """
+    text = (text or "").strip()
+    if len(text) > TRANSCRIPT_MAX_CHARS:
+        raise ValidationError(
+            {"transcript": [f"Keep the text to {TRANSCRIPT_MAX_CHARS:,} characters."]}
+        )
+    if text == obj.transcript:
+        return obj
+    was_approved = obj.ocr_status == DigitalObject.OcrStatus.APPROVED
+    obj.transcript = text
+    obj.ocr_status = DigitalObject.OcrStatus.PENDING if text else DigitalObject.OcrStatus.NONE
+    obj.ocr_reviewed_by = None
+    obj.ocr_reviewed_at = None
+    obj.updated_by = actor
+    obj.save()
+    _audit("archive.object.transcript_saved", actor, obj, request, characters=len(text))
+    if was_approved:
+        _reindex(obj, actor, request)  # the old text leaves search until approved again
+    return obj
+
+
+def approve_transcript(obj: DigitalObject, *, actor: Any, request: Any = None) -> DigitalObject:
+    """Approve the reviewed text for search and for readers who may open the file."""
+    if not obj.transcript:
+        raise ValidationError({"transcript": ["Add the text before approving it."]})
+    if obj.ocr_status == DigitalObject.OcrStatus.APPROVED:
+        return obj
+    obj.ocr_status = DigitalObject.OcrStatus.APPROVED
+    obj.ocr_reviewed_by = actor
+    obj.ocr_reviewed_at = timezone.now()
+    obj.updated_by = actor
+    obj.save()
+    _audit("archive.object.transcript_approved", actor, obj, request)
+    _reindex(obj, actor, request)
+    return obj
+
+
+def check_fixity(
+    obj: DigitalObject,
+    *,
+    actor: Any = None,
+    request: Any = None,
+    storage: ObjectStorage | None = None,
+) -> DigitalObject:
+    """Recompute the stored file's SHA-256 and compare it with the one taken at upload.
+
+    A mismatch is kept on the object and audited as a failure, so staff can replace the
+    file from a good copy. Storage being down answers 503 and changes nothing.
+    """
+    if not obj.has_file:
+        raise ValidationError({"file": ["This object has no stored file to check."]})
+    try:
+        checksum, size = (storage or ObjectStorage()).checksum_private(obj.object_key)
+    except ObjectStorageError as exc:
+        raise ServiceUnavailable() from exc
+    ok = checksum == obj.sha256 and size == obj.size
+    obj.fixity_ok = ok
+    obj.fixity_checked_at = timezone.now()
+    obj.save(update_fields=["fixity_ok", "fixity_checked_at", "updated_at"])
+    if not ok:
+        logger.error("Fixity mismatch for %s (%s)", obj.identifier, obj.object_key)
+    _audit(
+        "archive.object.fixity_checked",
+        actor,
+        obj,
+        request,
+        outcome=AuditOutcome.SUCCESS if ok else AuditOutcome.FAILURE,
+        ok=ok,
+    )
+    return obj

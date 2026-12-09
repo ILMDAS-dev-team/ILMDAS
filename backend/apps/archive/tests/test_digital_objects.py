@@ -139,7 +139,9 @@ def test_members_and_guests_cannot_reach_the_archive_api(api_client):
 def test_the_file_must_match_the_kind(archivist_client):
     obj = _register(archivist_client, _resource(), kind="video").data
     assert _upload(archivist_client, obj["id"], PDF, "not-a-video.mp4").status_code == 400
-    assert DigitalObject.objects.get(pk=obj["id"]).status == "pending"
+    stored = DigitalObject.objects.get(pk=obj["id"])
+    # Marked failed with the reason, so the workspace shows why and offers a retry.
+    assert (stored.status, stored.failure_reason) == ("failed", "Upload a MP4, WebM or Ogg file.")
     assert FakeStorage.bodies == {}
 
 
@@ -261,6 +263,8 @@ def test_the_detail_lists_only_complete_access_copies(api_client):
         "attribution",
         "source_url",
         "can_open",
+        "watermark_required",
+        "transcript",
     }
     # No storage details reach the public.
     assert "object_key" not in str(detail)
@@ -380,7 +384,8 @@ def test_a_failed_replacement_keeps_the_published_file(archivist_client, api_cli
 def test_an_empty_file_is_refused(archivist_client):
     obj = _register(archivist_client, _resource(), kind="video").data
     assert _upload(archivist_client, obj["id"], b"").status_code == 400
-    assert DigitalObject.objects.get(pk=obj["id"]).status == "pending"
+    stored = DigitalObject.objects.get(pk=obj["id"])
+    assert (stored.status, stored.failure_reason) == ("failed", "The file is empty.")
 
 
 @pytest.mark.django_db
