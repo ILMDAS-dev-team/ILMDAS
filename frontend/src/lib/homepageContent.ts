@@ -268,7 +268,7 @@ export function fallbackHomepage(language: LanguageCode): HomepagePayload {
     membership: {
       title: translate(language, "section.membership.title"),
       description: translate(language, "section.membership.description"),
-      path: "/membership",
+      path: "/plans",
     },
     footer: {
       description: translate(language, "footer.description"),
@@ -278,7 +278,7 @@ export function fallbackHomepage(language: LanguageCode): HomepagePayload {
           { label: translate(language, "nav.ebooks"), url: "/catalogue?format=books", icon: "" },
           { label: translate(language, "nav.catalogue"), url: "/catalogue", icon: "" },
           { label: translate(language, "nav.archive"), url: "/archive", icon: "" },
-          { label: translate(language, "nav.membership"), url: "/membership", icon: "" },
+          { label: translate(language, "nav.membership"), url: "/plans", icon: "" },
           { label: translate(language, "nav.about"), url: "/about", icon: "" },
         ],
         resources: [],

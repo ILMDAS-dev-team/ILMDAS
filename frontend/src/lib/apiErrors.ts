@@ -25,7 +25,7 @@ const STATUS_MESSAGES: Record<number, string> = {
   401: "Sign in to continue.",
   403: "You don't have permission to do this.",
   404: "This item could not be found.",
-  429: "Too many attempts. Wait a few minutes and try again.",
+  429: "Too many requests. Try again later.",
 }
 
 function firstMessage(value: unknown): string | undefined {

@@ -166,6 +166,11 @@ REST_FRAMEWORK = {
         # Public catalogue browsing (apps.catalogue.throttling): several requests a page.
         "catalogue_browse": "120/minute",
         "catalogue_browse_user": "240/minute",
+        # Public read-only pages (homepage content, membership plans): every public page
+        # loads the homepage payload plus its own data, so the daily anonymous limit
+        # would block ordinary browsing. Per minute, like the catalogue.
+        "public_content": "120/minute",
+        "public_content_user": "240/minute",
     },
 }
 

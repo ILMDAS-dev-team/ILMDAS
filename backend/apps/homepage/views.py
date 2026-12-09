@@ -12,6 +12,7 @@ from rest_framework.views import APIView
 
 from apps.accounts.permissions import HasRole
 from apps.audit.models import record_audit_event
+from apps.core.throttling import PUBLIC_CONTENT_THROTTLES
 
 from .constants import WEBSITE_CONTENT_ROLES
 from .models import (
@@ -46,6 +47,7 @@ class HomepageView(APIView):
 
     authentication_classes: list = []
     permission_classes = [AllowAny]
+    throttle_classes = PUBLIC_CONTENT_THROTTLES
 
     def get(self, request):
         return Response(build_homepage_payload(resolve_language(request)))

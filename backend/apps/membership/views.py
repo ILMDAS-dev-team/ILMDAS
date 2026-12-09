@@ -19,6 +19,7 @@ from apps.accounts.permissions import HasRole
 from apps.accounts.throttling import UploadRateThrottle
 from apps.audit.models import record_audit_event
 from apps.circulation import services as circulation
+from apps.core.throttling import PUBLIC_CONTENT_THROTTLES
 
 from . import services
 from .constants import (
@@ -60,6 +61,7 @@ class PublicPlanListView(APIView):
 
     authentication_classes: list = []
     permission_classes = [AllowAny]
+    throttle_classes = PUBLIC_CONTENT_THROTTLES
 
     def get(self, request):
         plans = MembershipPlan.objects.filter(is_active=True, category__is_active=True)

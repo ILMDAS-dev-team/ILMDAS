@@ -89,15 +89,15 @@ function ProfileDetails({ profile }: { profile: MyProfile }) {
             ) : (
               <>
                 Expired. Free books stay open to you.{" "}
-                <Link href="/membership">Renew or choose a free plan</Link>.
+                <Link href="/plans">Renew or choose a free plan</Link>.
               </>
             )}
           </dd>
         </dl>
       ) : (
         <p>
-          You are not a member yet. <Link href="/membership">Choose a membership plan</Link> to get
-          a member number and borrow items.
+          You are not a member yet. <Link href="/plans">Choose a membership plan</Link> to get a
+          member number and borrow items.
         </p>
       )}
       <p>To correct your name or contact details, ask library staff.</p>

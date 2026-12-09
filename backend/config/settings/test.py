@@ -47,6 +47,8 @@ REST_FRAMEWORK = {
         "password_change": "1000/minute",  # pragma: allowlist secret
         "catalogue_browse": "1000/minute",
         "catalogue_browse_user": "1000/minute",
+        "public_content": "1000/minute",
+        "public_content_user": "1000/minute",
     },
 }
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"

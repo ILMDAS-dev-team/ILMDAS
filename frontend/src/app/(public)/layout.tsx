@@ -8,7 +8,7 @@ const links = [
   { href: "/", label: "Home", translationKey: "nav.home" },
   { href: "/catalogue", label: "Catalogue", translationKey: "nav.catalogue" },
   { href: "/archive", label: "Archive", translationKey: "nav.archive" },
-  { href: "/membership", label: "Membership", translationKey: "nav.membership" },
+  { href: "/plans", label: "Membership", translationKey: "nav.membership" },
   { href: "/about", label: "About", translationKey: "nav.about" },
 ]
 
