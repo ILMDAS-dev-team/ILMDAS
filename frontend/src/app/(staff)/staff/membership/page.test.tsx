@@ -193,6 +193,39 @@ test("a manager creates and retires plans", async () => {
   await waitFor(() => expect(updatePlan).toHaveBeenCalledWith(3, { is_active: false }))
 })
 
+test("plan descriptions and benefits use the rich-text editor", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: user("manager"), loading: false })
+  render(<MembershipStaffPage />)
+
+  const form = await screen.findByRole("form", { name: "New plan" })
+  for (const name of ["Description", "Benefits"]) {
+    expect(within(form).getByRole("textbox", { name })).toHaveAttribute("contenteditable", "true")
+  }
+  expect(within(form).getAllByRole("button", { name: "Bold" })).toHaveLength(2)
+  expect(within(form).getAllByRole("button", { name: "Heading 1" })).toHaveLength(2)
+  expect(within(form).getAllByRole("button", { name: "Insert link" })).toHaveLength(2)
+})
+
+test("a rich plan description is saved, with unsafe markup removed", async () => {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: user("manager"), loading: false })
+  ;(createPlan as jest.Mock).mockResolvedValue(plan)
+  render(<MembershipStaffPage />)
+
+  const form = await screen.findByRole("form", { name: "New plan" })
+  const description = within(form).getByRole("textbox", { name: "Description" })
+  description.innerHTML = "<p>Hello <strong>readers</strong></p><script>alert(1)</script>"
+  fireEvent.input(description)
+  fireEvent.click(within(form).getByRole("button", { name: "Save plan" }))
+
+  await waitFor(() =>
+    expect(createPlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description: "<p>Hello <strong>readers</strong></p>",
+      })
+    )
+  )
+})
+
 test("a plan field error from the backend is shown on the field", async () => {
   ;(useAuth as jest.Mock).mockReturnValue({ user: user("system_administrator"), loading: false })
   ;(createPlan as jest.Mock).mockRejectedValue(

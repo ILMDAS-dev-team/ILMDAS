@@ -1,0 +1,178 @@
+/* Rich-text editor shared by the member reference data and membership plan forms.
+   Colours fall back to the page tokens when the surrounding page defines them. */
+
+.editor {
+  overflow: hidden;
+  border: 1px solid var(--ref-border, #e2e8f0);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.editor:focus-within {
+  border-color: var(--ref-green, #114b3d);
+  box-shadow: 0 0 0 3px rgba(17, 75, 61, 0.12);
+}
+
+.editorToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.45rem 0.5rem;
+  border-bottom: 1px solid var(--ref-border, #e2e8f0);
+  background: #f8fafc;
+}
+
+.toolButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
+  height: 2rem;
+  padding: 0 0.4rem;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ref-text, #1e293b);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    border-color 0.2s;
+}
+
+.toolButton svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.toolButton:hover:not(:disabled) {
+  border-color: var(--ref-border, #e2e8f0);
+  background: #ffffff;
+}
+
+.toolButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.toolbarDivider {
+  width: 1px;
+  height: 1.4rem;
+  margin: 0 0.2rem;
+  background: var(--ref-border, #e2e8f0);
+}
+
+.linkBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--ref-border, #e2e8f0);
+  background: #ffffff;
+}
+
+.linkBarLabel {
+  color: var(--ref-muted, #64748b);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.linkBar input {
+  flex: 1 1 220px;
+  min-width: 180px;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--ref-border, #e2e8f0);
+  border-radius: 5px;
+  outline: none;
+  color: var(--ref-text, #1e293b);
+  font-family: inherit;
+  font-size: 0.85rem;
+}
+
+.linkBar input:focus {
+  border-color: var(--ref-green, #114b3d);
+}
+
+.linkPrimary,
+.linkSecondary {
+  padding: 0.45rem 0.8rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.linkPrimary {
+  background: var(--ref-green, #114b3d);
+  color: #ffffff;
+}
+
+.linkPrimary:hover:not(:disabled) {
+  background: var(--ref-green-hover, #0b352b);
+}
+
+.linkSecondary {
+  border-color: var(--ref-border, #e2e8f0);
+  background: #ffffff;
+  color: var(--ref-text, #1e293b);
+}
+
+.linkSecondary:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.linkPrimary:disabled,
+.linkSecondary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.editorSurface {
+  min-height: 120px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 0.9rem 1rem;
+  outline: none;
+  color: var(--ref-text, #1e293b);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.editorSurface:empty::before {
+  content: attr(data-placeholder);
+  color: #94a3b8;
+  pointer-events: none;
+}
+
+.editorSurface h1 {
+  margin: 0.4rem 0;
+  font-size: 1.35rem;
+  line-height: 1.3;
+}
+
+.editorSurface h2 {
+  margin: 0.4rem 0;
+  font-size: 1.15rem;
+  line-height: 1.3;
+}
+
+.editorSurface p {
+  margin: 0.35rem 0;
+}
+
+.editorSurface ul,
+.editorSurface ol {
+  margin: 0.4rem 0;
+  padding-left: 1.4rem;
+}
+
+.editorSurface a {
+  color: var(--ref-green, #114b3d);
+  text-decoration: underline;
+}

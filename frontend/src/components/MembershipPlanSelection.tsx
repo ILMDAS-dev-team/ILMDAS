@@ -4,6 +4,7 @@ import Link from "next/link"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { errorMessage } from "@/lib/apiErrors"
 import { fetchPlans, type Plan as BackendPlan } from "@/lib/membership"
+import { richTextToLines } from "@/lib/richText"
 
 type PlanFeature = {
   text: string
@@ -81,10 +82,7 @@ function toPlanCardModel(plan: BackendPlan, popular: boolean): PlanCardModel {
     features.push({ text: "Needs supporting documents" })
   }
   if (plan.benefits) {
-    for (const line of plan.benefits
-      .split(/\r?\n/)
-      .map((item) => item.trim())
-      .filter(Boolean)) {
+    for (const line of richTextToLines(plan.benefits)) {
       features.push({ text: line })
     }
   }
