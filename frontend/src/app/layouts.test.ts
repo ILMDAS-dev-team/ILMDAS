@@ -20,6 +20,7 @@ test("public shell has no administration or staff links", () => {
 test("staff shell reserves the module places", () => {
   const layout = read("src/app/(staff)/staff/layout.tsx")
   for (const label of [
+    "Dashboard",
     "Catalogue",
     "Circulation",
     "Membership",
@@ -30,6 +31,11 @@ test("staff shell reserves the module places", () => {
   ]) {
     expect(layout.includes(label)).toBe(true)
   }
+  // The workspace entry point is the dashboard, not a generic Home link.
+  expect(layout.includes('label: "Home"')).toBe(false)
+  expect(layout.includes("StaffIcon")).toBe(true)
+  // Staff-only screens do not offer the public visitor language picker.
+  expect(layout.includes("LanguageSlot")).toBe(false)
 })
 
 test("staff layout sends visitors without a staff session to login", () => {
