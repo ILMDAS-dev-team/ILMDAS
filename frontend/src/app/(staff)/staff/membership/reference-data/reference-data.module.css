@@ -1,0 +1,411 @@
+/* Member categories and statuses staff page (ILMDAS-33).
+   Scoped to this page so the shared staff shell and components stay untouched. */
+
+.page {
+  --ref-bg: #f4f7f5;
+  --ref-card: #eef7f1;
+  --ref-text: #1e293b;
+  --ref-muted: #64748b;
+  --ref-green: #114b3d;
+  --ref-green-hover: #0b352b;
+  --ref-border: #e2e8f0;
+  --ref-danger: #dc2626;
+  color: var(--ref-text);
+}
+
+.pageHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1.5rem;
+  margin-bottom: 2rem;
+}
+
+.pageHeader h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ref-text);
+}
+
+.pageHeader p {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--ref-muted);
+}
+
+.backButton {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.6rem 1.1rem;
+  border: 1px solid var(--ref-green);
+  border-radius: 6px;
+  background: var(--ref-green);
+  color: #ffffff;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 1px 2px rgba(17, 75, 61, 0.18);
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    transform 0.2s;
+}
+
+.backButton:hover {
+  border-color: var(--ref-green-hover);
+  background: var(--ref-green-hover);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.backButton:focus-visible {
+  outline: 2px solid var(--ref-green);
+  outline-offset: 2px;
+}
+
+.group {
+  display: block;
+}
+
+.card {
+  margin-bottom: 2rem;
+  padding: 2rem;
+  border: 1px solid var(--ref-border);
+  border-radius: 12px;
+  background: var(--ref-card);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.formCard {
+  background: #f7fbf8;
+}
+
+.cardHeader {
+  margin-bottom: 1.5rem;
+}
+
+.cardHeader h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--ref-text);
+}
+
+.cardHeader p {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--ref-muted);
+}
+
+.notice {
+  margin: 0;
+  color: var(--ref-muted);
+  font-size: 0.9rem;
+}
+
+.tableWrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.table th {
+  padding: 0.75rem 1rem 0.75rem 0;
+  border-bottom: 1px solid var(--ref-border);
+  color: var(--ref-muted);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 1rem 1rem 1rem 0;
+  border-bottom: 1px solid var(--ref-border);
+  color: var(--ref-text);
+  vertical-align: middle;
+}
+
+.table tr:last-child td {
+  border-bottom: none;
+}
+
+.actionCell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+
+.actionButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ref-text);
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  cursor: pointer;
+  transition:
+    color 0.2s,
+    text-decoration-color 0.2s;
+}
+
+.actionButton:hover {
+  text-decoration-color: currentColor;
+}
+
+.actionButtonDanger {
+  color: var(--ref-danger);
+}
+
+.actionIcon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+}
+
+.actionIcon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.formRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 110px;
+  gap: 1.5rem;
+}
+
+.formGroup {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.formGroup label,
+.formLabel {
+  margin-bottom: 0.5rem;
+  color: var(--ref-text);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.formGroup input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--ref-border);
+  border-radius: 6px;
+  outline: none;
+  background: #ffffff;
+  color: var(--ref-text);
+  font-family: inherit;
+  font-size: 0.9rem;
+  transition: border-color 0.2s;
+}
+
+.formGroup input:focus {
+  border-color: var(--ref-green);
+}
+
+.formGroup input:disabled {
+  background: #eef2f6;
+  color: var(--ref-muted);
+  cursor: not-allowed;
+}
+
+.helpText {
+  margin: 0.35rem 0 0;
+  color: var(--ref-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.fieldError {
+  margin-top: 0.35rem;
+  color: var(--ref-danger);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.checkboxGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.checkboxGroup label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--ref-text);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.checkboxGroup input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--ref-green);
+}
+
+.formActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  padding-top: 1rem;
+}
+
+.primaryButton,
+.secondaryButton,
+.dangerButton {
+  padding: 0.6rem 1.25rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    color 0.2s;
+}
+
+.primaryButton {
+  background: var(--ref-green);
+  color: #ffffff;
+}
+
+.primaryButton:hover:not(:disabled) {
+  background: var(--ref-green-hover);
+}
+
+.secondaryButton {
+  border-color: var(--ref-border);
+  background: #ffffff;
+  color: var(--ref-text);
+}
+
+.secondaryButton:hover:not(:disabled) {
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+}
+
+.dangerButton {
+  background: var(--ref-danger);
+  color: #ffffff;
+}
+
+.dangerButton:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.primaryButton:disabled,
+.secondaryButton:disabled,
+.dangerButton:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.error {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 0.875rem;
+}
+
+.modalOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.modal {
+  width: 100%;
+  max-width: 460px;
+  padding: 1.75rem;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.24);
+}
+
+.modal h2 {
+  margin: 0 0 0.75rem;
+  color: var(--ref-text);
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.modal p {
+  margin: 0 0 1.25rem;
+  color: var(--ref-muted);
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+.modalActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+
+@media (max-width: 1024px) {
+  .formRow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .pageHeader {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1rem;
+  }
+
+  .backButton {
+    align-self: flex-end;
+  }
+
+  .card {
+    padding: 1.5rem;
+  }
+
+  .formRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .table {
+    min-width: 640px;
+  }
+}
