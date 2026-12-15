@@ -53,6 +53,9 @@ services:
       context: ./backend
       dockerfile: ../docker/backend/Dockerfile.dev
     restart: unless-stopped
+    # Wait for Postgres first: after a PC or Docker restart the backend can start
+    # before the database, and the dev server would otherwise hang without answering.
+    command: sh -c "python manage.py wait_for_db && python manage.py runserver 0.0.0.0:8010"
     environment: *backend-env
     volumes:
       - ./backend:/app
