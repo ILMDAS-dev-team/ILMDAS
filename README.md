@@ -17,7 +17,7 @@ The technology baseline from the BRS and the SRS is:
 | Images | IIIF / Cantaloupe, behind a client that stays not-configured until an endpoint is set |
 | Deployment target | OSTA data center. This scaffold does not deploy there |
 
-Loan periods, fine rates, membership fees, payment and notification providers, the AI use case, retention, and recovery targets stay unapproved. Do not invent those values in code.
+Loan periods, fine rates, membership fees, payment and notification providers, the AI use case, retention, and recovery targets stay unapproved. Do not hard-code those values. Physical circulation reads the loan period, daily overdue rate and optional fine cap from each membership plan, so staff can change them without a code change. New plans start at a 14-day loan period and a zero overdue rate (automatic fines off); treat those defaults as placeholders until the business approves them.
 
 ## Repository layout
 
@@ -155,7 +155,7 @@ Continuous integration runs lint plus unit/coverage gates (backend coverage 80%,
 | `core` | Health, shared API errors, object references, search index, IIIF client |
 | `accounts` | Package reserved for accounts and roles |
 | `catalogue` | Catalogue resource records and the staff catalogue workspace (e-books in focus) |
-| `circulation` | Package reserved for loans and returns |
+| `circulation` | Physical copies, QR/barcode identification, borrowing requests, loans, returns, overdue fines and A4 label PDFs |
 | `archive` | Package reserved for digital objects |
 | `publishing` | Package reserved for the journal |
 | `payments` | Package reserved for the payment adapter |

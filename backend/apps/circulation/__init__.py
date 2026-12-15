@@ -1,1 +1,1 @@
-"""Circulation app. Business workflows arrive in a later sprint."""
+"""Physical circulation: QR/barcode identification, requests, loans, returns and fines."""
