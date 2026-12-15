@@ -1,1 +1,1 @@
-"""Payments app. Business workflows arrive in a later sprint."""
+"""Payments app: payment records and staff reconciliation (ILMDAS-66)."""
