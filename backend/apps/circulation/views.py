@@ -9,6 +9,7 @@ from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -42,6 +43,7 @@ def _is_circulation_staff(user) -> bool:
 
 
 class StaffCirculationMixin:
+    request: Request
     permission_classes = [IsAuthenticated, HasRole]
     required_roles = CIRCULATION_STAFF_ROLES
 

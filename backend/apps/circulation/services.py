@@ -185,6 +185,8 @@ def create_borrowing_request(user: Any, item: PhysicalItem) -> BorrowingRequest:
         if locked_item is None:
             raise NotFound("The physical copy was not found.")
         member = _locked_member(user)
+        if member is None:
+            _raise("Only members can borrow physical items.")
         subscription = _locked_subscription(user)
         _check_member_can_borrow(member, subscription, lock=True)
         _check_item_available(locked_item)
@@ -218,6 +220,8 @@ def approve_request(request_id: int, actor: Any) -> Loan:
             .get(pk=borrowing_request.physical_item_id)
         )
         member = _locked_member(borrowing_request.member.user)
+        if member is None:
+            _raise("Only members can borrow physical items.")
         subscription = _locked_subscription(borrowing_request.member.user)
         plan = _check_member_can_borrow(member, subscription)
         _check_item_available(item)
