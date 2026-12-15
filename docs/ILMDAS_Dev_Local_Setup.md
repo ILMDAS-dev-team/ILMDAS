@@ -433,6 +433,7 @@ path is Docker.
 | What you see | What to do |
 |---|---|
 | Backend container restarting | `docker compose -f docker-compose.dev.yml logs backend` |
+| Sign-in or saving fails with a CSRF error, or `curl http://localhost:8010/api/v1/health/` gives "Empty reply from server" (often after a PC restart) | The backend has stopped answering. Recreate it: `docker compose -f docker-compose.dev.yml up -d --force-recreate backend`. If the browser still shows 403, clear the cookies for `localhost`. The backend now waits for the database at start (`wait_for_db`), which prevents most cases |
 | Health says the database is unreachable | Wait for postgres healthy; confirm migrate ran |
 | Health says object storage is unreachable | Confirm `minio` is Up; check `minio-init` exited 0 |
 | Port 5433, 8010, 9010, or 9200 is in use | Stop the other process or change the host port in compose |
