@@ -17,23 +17,23 @@ from django.utils import timezone
 
 from apps.audit.models import record_audit_event
 from apps.core.exceptions import Conflict
+from apps.core.redaction import validate_no_card_number
 
 from .models import Payment
 
 
-def _audit(action: str, actor: Any, payment: Payment, request: Any, **details: Any) -> None:
+def _audit(action: str, actor: Any, payment: Payment, request: Any) -> None:
     record_audit_event(
         action,
         actor=actor,
         object_type="payment",
         object_id=str(payment.pk),
+        # Status and references only (ILMDAS-67): amounts and payer details stay on
+        # the payment row, and nothing card-related exists to log.
         details={
             "local_reference": payment.local_reference,
+            "provider_reference": payment.provider_reference,
             "status": payment.status,
-            "amount": str(payment.amount),
-            "currency": payment.currency,
-            "provider": payment.provider,
-            **details,
         },
         request=request,
         # Provider callbacks run without a signed-in user; the given actor is used then.
@@ -99,6 +99,10 @@ def update_status(
         raise ValidationError({"status": [f"Use one of: {choices}."]})
     if channel and channel not in Payment.Channel.values:
         raise ValidationError({"channel": ["Unknown payment channel."]})
+    try:
+        validate_no_card_number(provider_reference)
+    except ValidationError as error:
+        raise ValidationError({"provider_reference": error.messages}) from None
 
     with transaction.atomic():
         locked = Payment.objects.select_for_update().get(pk=payment.pk)
@@ -128,12 +132,5 @@ def update_status(
                 "updated_at",
             ]
         )
-    _audit(
-        f"payment.{status}",
-        actor,
-        locked,
-        request,
-        provider_reference=locked.provider_reference,
-        channel=locked.channel,
-    )
+    _audit(f"payment.{status}", actor, locked, request)
     return locked
