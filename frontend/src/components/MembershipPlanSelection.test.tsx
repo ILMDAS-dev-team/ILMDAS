@@ -157,6 +157,35 @@ test("opens the payment dialog for the selected plan and allows closing it", asy
   expect(window.location.search).toBe("")
 })
 
+test("never asks for card details: card entry stays on the provider's hosted page (ILMDAS-67)", async () => {
+  window.history.replaceState(null, "", "/?plan=gold")
+  render(<MembershipPlanSelection />)
+  const dialog = await screen.findByRole("dialog", { name: /Gold plan/i })
+  const cardField = /card|cvv|cvc|expir|security code/i
+
+  const methods = within(dialog)
+    .getAllByRole("button")
+    .filter((button) => button.hasAttribute("aria-pressed"))
+  expect(methods.length).toBeGreaterThan(0)
+  for (const method of methods) {
+    fireEvent.click(method)
+    for (const field of Array.from(dialog.querySelectorAll("input, select, textarea"))) {
+      const label = field.id
+        ? (dialog.querySelector(`label[for="${field.id}"]`)?.textContent ?? "")
+        : ""
+      const described = [
+        field.getAttribute("name"),
+        field.id,
+        field.getAttribute("placeholder"),
+        field.getAttribute("aria-label"),
+        label,
+      ].join(" ")
+      expect(described).not.toMatch(cardField)
+      expect(field.getAttribute("autocomplete") ?? "").not.toMatch(/^cc-/)
+    }
+  }
+})
+
 test("opens a plan directly from the ?plan deep link", async () => {
   window.history.replaceState(null, "", "/?plan=premium")
   render(<MembershipPlanSelection />)
