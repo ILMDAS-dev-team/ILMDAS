@@ -103,6 +103,10 @@ function ProfileDetails({ profile }: { profile: MyProfile }) {
       <p>To correct your name or contact details, ask library staff.</p>
 
       <h2>Circulation</h2>
+      <p>
+        <Link href="/circulation">Scan a book or open My circulation</Link> to request a physical
+        copy and follow your loans and fines.
+      </p>
       <h3>Current loans</h3>
       {loans.active.length === 0 ? (
         <p>You have no items on loan.</p>

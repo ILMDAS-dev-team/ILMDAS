@@ -140,6 +140,29 @@ class MembershipPlan(models.Model):
     loan_limit = models.PositiveSmallIntegerField(
         default=0, help_text="How many items a member on this plan may borrow at once."
     )
+    # Circulation policy is data, not code (see CONTRIBUTING.md: loan periods and fine
+    # rates are not fixed in the source). Staff set these on the plan. A fine rate of
+    # zero disables overdue fines for the plan.
+    loan_period_days = models.PositiveSmallIntegerField(
+        default=14,
+        validators=[MinValueValidator(1)],
+        help_text="Days a member on this plan may keep a borrowed item.",
+    )
+    fine_per_day = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        default=Decimal("0"),
+        validators=[MinValueValidator(Decimal("0"))],
+        help_text="Overdue charge per day. Zero disables overdue fines.",
+    )
+    maximum_fine = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        help_text="Optional cap for one overdue fine. Leave blank for no cap.",
+    )
     restricted_archive_access = models.BooleanField(
         default=False, help_text="Whether the plan opens restricted archive content."
     )

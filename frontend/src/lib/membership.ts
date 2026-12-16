@@ -18,6 +18,12 @@ export type Plan = {
   price_display: string
   duration_months: number
   loan_limit: number
+  /** How long a physical loan lasts. Set by staff on the plan. */
+  loan_period_days?: number
+  /** Daily overdue charge; "0.00" disables automatic overdue fines. */
+  fine_per_day?: string
+  /** Optional cap on an overdue fine. Null or empty means no cap. */
+  maximum_fine?: string | null
   restricted_archive_access: boolean
   benefits: string
   requires_documents: boolean
@@ -48,6 +54,9 @@ export type PlanInput = Partial<
     | "currency"
     | "duration_months"
     | "loan_limit"
+    | "loan_period_days"
+    | "fine_per_day"
+    | "maximum_fine"
     | "restricted_archive_access"
     | "benefits"
     | "requires_documents"

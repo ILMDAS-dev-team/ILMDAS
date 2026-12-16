@@ -31,10 +31,14 @@ export type ProfileMember = {
   created_at: string
 }
 
-/** A loan as circulation will report it. Lists are empty until loans exist. */
+/** A loan as circulation reports it. */
 export type ProfileLoan = {
   id: number
   title: string
+  /** Present once the backend returns a physical copy. */
+  author?: string
+  barcode?: string
+  status?: string
   borrowed_at: string
   due_at: string
   returned_at: string | null
