@@ -249,3 +249,45 @@ CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = (*default_cors_headers, "x-correlation-id")
 # Django checks the Origin header of unsafe requests against this list.
 CSRF_TRUSTED_ORIGINS = list(CORS_ALLOWED_ORIGINS)
+
+# Logging (ILMDAS-67). Every handler runs the redacting filter first, so card numbers,
+# bearer tokens, provider keys and secret-looking values are masked whatever logger
+# wrote them. Django's own loggers are routed through the same handlers instead of
+# its defaults, which would write without the filter.
+LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {
+        "redact": {"()": "apps.core.redaction.RedactingFilter"},
+    },
+    "formatters": {
+        "standard": {"format": "%(asctime)s %(levelname)s %(name)s %(message)s"},
+        "django.server": {
+            "()": "django.utils.log.ServerFormatter",
+            "format": "[{server_time}] {message}",
+            "style": "{",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "filters": ["redact"],
+            "formatter": "standard",
+        },
+        "django.server": {
+            "class": "logging.StreamHandler",
+            "filters": ["redact"],
+            "formatter": "django.server",
+        },
+    },
+    "root": {"handlers": ["console"], "level": LOG_LEVEL},
+    "loggers": {
+        "django": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
+        "django.server": {
+            "handlers": ["django.server"],
+            "level": "INFO",
+            "propagate": False,
+        },
+    },
+}
