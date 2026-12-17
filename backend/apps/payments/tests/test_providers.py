@@ -372,6 +372,34 @@ def test_chapa_verify_for_another_reference_is_refused(chapa_http):
         ChapaProvider().fetch_status("PAY-1")
 
 
+@override_settings(**CHAPA_ON)
+def test_chapa_cancel_expires_the_checkout(chapa_http):
+    calls, answers = chapa_http
+    answers.append((200, {"status": "success", "message": "Transaction cancelled"}))
+
+    assert ChapaProvider().cancel("PAY-1") is True
+    assert calls[0].get_method() == "PUT"
+    assert calls[0].full_url.endswith("/transaction/cancel/PAY-1")
+
+
+@override_settings(**CHAPA_ON)
+def test_chapa_cancel_of_an_unknown_checkout_counts_as_expired(chapa_http):
+    chapa_http[1].append((404, {"status": "failed", "message": "Not found"}))
+
+    assert ChapaProvider().cancel("PAY-1") is True
+
+
+@override_settings(**CHAPA_ON)
+def test_chapa_cancel_of_a_paid_checkout_is_refused(chapa_http):
+    chapa_http[1].append((400, {"status": "failed", "message": "Transaction is not active"}))
+
+    assert ChapaProvider().cancel("PAY-1") is False
+
+
+def test_providers_without_a_cancel_api_report_not_cancelled():
+    assert DisabledProvider().cancel("PAY-1") is False
+
+
 def _signed(body: bytes, **headers):
     return RequestFactory().post(
         "/webhook", data=body, content_type="application/json", headers=headers

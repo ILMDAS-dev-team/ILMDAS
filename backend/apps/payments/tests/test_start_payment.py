@@ -210,6 +210,8 @@ def test_a_provider_refusal_is_kept_as_failed_and_can_be_retried(
     failed = Payment.objects.get()
     assert failed.status == "failed"
     assert failed.checkout_url == ""
+    # A timed-out start may exist on the provider: it is expired there too.
+    assert FakeProvider.cancelled == [failed.local_reference]
 
     monkeypatch.undo()
     again = _start(api_client, member, {"service": "membership_request", "id": request_id})
@@ -245,6 +247,7 @@ def test_a_stale_checkout_is_closed_and_a_fresh_one_started(api_client, member, 
     assert again.data["local_reference"] != first.data["local_reference"]
     old = Payment.objects.get(local_reference=first.data["local_reference"])
     assert old.status == "cancelled"
+    assert FakeProvider.cancelled == [old.local_reference]
     assert Payment.objects.filter(status="pending").count() == 1
 
 
@@ -322,18 +325,49 @@ def test_a_payment_with_another_provider_is_closed_not_resumed(api_client, membe
 
 @pytest.mark.django_db
 @override_settings(**ENABLED)
-def test_paying_at_the_desk_cancels_the_open_checkout(api_client, member, request_id):
+def test_paying_at_the_desk_cancels_the_open_checkout(
+    api_client, member, request_id, django_capture_on_commit_callbacks
+):
     _start(api_client, member, {"service": "membership_request", "id": request_id})
     librarian = make_user("librarian1", email="lib1@example.org")
 
-    membership_services.record_payment(
-        MembershipRequest.objects.get(pk=request_id),
-        method="cash",
-        reference="R-1",
-        actor=librarian,
-    )
+    with django_capture_on_commit_callbacks(execute=True):
+        membership_services.record_payment(
+            MembershipRequest.objects.get(pk=request_id),
+            method="cash",
+            reference="R-1",
+            actor=librarian,
+        )
+
+    payment = Payment.objects.get()
+    assert payment.status == "cancelled"
+    # The link is expired on the provider too, after the commit.
+    assert FakeProvider.cancelled == [payment.local_reference]
+
+
+@pytest.mark.django_db
+@override_settings(**ENABLED)
+def test_a_provider_that_cannot_expire_the_link_does_not_block_the_desk(
+    api_client, member, request_id, monkeypatch, django_capture_on_commit_callbacks
+):
+    _start(api_client, member, {"service": "membership_request", "id": request_id})
+    librarian = make_user("librarian1", email="lib1@example.org")
+
+    def offline(self, local_reference):
+        raise ProviderError()
+
+    monkeypatch.setattr(FakeProvider, "cancel", offline)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        membership_services.record_payment(
+            MembershipRequest.objects.get(pk=request_id),
+            method="cash",
+            reference="R-4",
+            actor=librarian,
+        )
 
     assert Payment.objects.get().status == "cancelled"
+    assert MembershipRequest.objects.get(pk=request_id).status == "awaiting_approval"
 
 
 @pytest.mark.django_db
@@ -374,6 +408,7 @@ def test_no_link_is_handed_out_if_the_desk_payment_lands_during_the_start(
     payment = Payment.objects.get()
     assert payment.status == "cancelled"
     assert payment.checkout_url == ""
+    assert payment.local_reference in FakeProvider.cancelled
 
 
 # ---- Concurrency ----
@@ -421,3 +456,24 @@ def test_a_provider_error_after_a_desk_payment_keeps_the_cancellation(
 
     assert response.status_code == 503
     assert Payment.objects.get().status == "cancelled"
+
+
+@pytest.mark.django_db
+@override_settings(**ENABLED)
+def test_a_stale_checkout_paid_just_before_it_is_expired_blocks_a_second_charge(
+    api_client, member, request_id, monkeypatch
+):
+    first = _start(api_client, member, {"service": "membership_request", "id": request_id})
+    reference = first.data["local_reference"]
+    _age(reference, 120)
+
+    def paid_meanwhile(self, local_reference):
+        FakeProvider.outcomes[local_reference] = ProviderStatus(status="succeeded")
+        return False
+
+    monkeypatch.setattr(FakeProvider, "cancel", paid_meanwhile)
+
+    again = _start(api_client, member, {"service": "membership_request", "id": request_id})
+
+    assert again.status_code == 409
+    assert Payment.objects.get().status == "pending"
