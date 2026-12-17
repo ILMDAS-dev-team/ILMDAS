@@ -2,7 +2,8 @@
 
 ``create_payment`` stores a pending payment with an explicit amount and currency.
 ``update_status`` moves it to a final status once, keeping the same local reference
-and adding the provider's reference. Provider adapters and callbacks (ILMDAS-63 to 65)
+and adding the provider's reference. ``start_payment`` lets a member pay for an
+enabled service through the approved provider (ILMDAS-63). Provider adapters and callbacks (ILMDAS-63 to 65)
 and the manual bank-transfer review (ILMDAS-525) go through these two functions.
 """
 
@@ -20,7 +21,10 @@ from apps.audit.models import record_audit_event
 from apps.core.exceptions import Conflict
 from apps.core.redaction import find_card_number, mask_card_numbers
 
+from . import chargeable
 from .models import Payment
+from .providers import ProviderUnavailable, get_provider
+from .providers.disabled import NOT_APPROVED_MESSAGE
 
 logger = logging.getLogger("ilmdas.payments")
 
@@ -138,3 +142,72 @@ def update_status(
         )
     _audit(f"payment.{status}", actor, locked, request)
     return locked
+
+
+SERVICE_NOT_ENABLED_MESSAGE = (
+    "Online payment is not enabled for this service yet. Please pay at the library."
+)
+
+
+def start_payment(
+    *, user: Any, service: str, object_id: int, request: Any = None
+) -> tuple[Payment, bool]:
+    """Start (or resume) an online payment for one item of an enabled service.
+
+    Returns the payment, with its ``checkout_url``, and whether it was created now.
+    Nothing is created when the service is unknown or not enabled, when no provider
+    is approved, when the item isn't the member's or isn't waiting for payment, or
+    when the provider refuses: the transaction is rolled back. A member who comes back
+    to an item with a pending payment gets that payment again, not a second one.
+    """
+    if service not in chargeable.SERVICES:
+        raise ValidationError({"service": ["Unknown service."]})
+    if not chargeable.is_enabled(service):
+        raise ProviderUnavailable(SERVICE_NOT_ENABLED_MESSAGE)
+    provider = get_provider()
+    if provider.name == "disabled":
+        raise ProviderUnavailable(NOT_APPROVED_MESSAGE)
+
+    with transaction.atomic():
+        # Locks the item, so two clicks at once can't start two payments.
+        charge = chargeable.resolve_charge(service, user, object_id)
+        existing = (
+            Payment.objects.select_for_update()
+            .filter(
+                user=user,
+                purpose=service,
+                purpose_id=object_id,
+                status=Payment.Status.PENDING,
+                provider=provider.name,
+                amount=charge.amount,
+                currency=charge.currency,
+            )
+            .exclude(checkout_url="")
+            .order_by("-created_at", "-id")
+            .first()
+        )
+        if existing is not None:
+            return existing, False
+
+        payment = create_payment(
+            user=user,
+            purpose=service,
+            purpose_id=object_id,
+            amount=charge.amount,
+            currency=charge.currency,
+            provider=provider.name,
+            actor=user,
+            request=request,
+        )
+        # A refusal raises and rolls the payment back with everything else.
+        session = provider.start(payment)
+        payment.checkout_url = session.checkout_url
+        payment.save(update_fields=["checkout_url", "updated_at"])
+    logger.info(
+        "Started payment %s for %s %s via %s",
+        payment.local_reference,
+        service,
+        object_id,
+        provider.name,
+    )
+    return payment, True
