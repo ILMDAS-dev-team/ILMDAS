@@ -42,6 +42,8 @@ class Payment(models.Model):
     class Provider(models.TextChoices):
         CHAPA = "chapa", "Chapa"
         MANUAL = "manual", "Manual (staff-verified)"
+        # The test-only adapter (ILMDAS-64); it refuses to run in production.
+        FAKE = "fake", "Test provider"
 
     # The channel uses the same values as the membership request's payment method, so a
     # succeeded payment can be passed straight to ``record_payment``.
@@ -71,6 +73,9 @@ class Payment(models.Model):
     provider_reference = models.CharField(
         max_length=128, blank=True, validators=[validate_no_card_number]
     )
+    # The provider's hosted checkout page, kept so a member who comes back to a pending
+    # payment resumes it instead of starting a second one (ILMDAS-63).
+    checkout_url = models.URLField(max_length=500, blank=True)
 
     status = models.CharField(
         max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True
