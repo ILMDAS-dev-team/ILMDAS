@@ -186,6 +186,27 @@ class ChapaProvider(PaymentProvider):
             currency=str(data.get("currency") or ""),
         )
 
+    def cancel(self, local_reference: str) -> bool:
+        """Expire an active checkout: ``PUT /transaction/cancel/<tx_ref>``.
+
+        Chapa expires the link at once and the cancellation can't be undone. Only
+        active transactions can be cancelled, so a paid one is refused (False).
+        """
+        path = f"/transaction/cancel/{urllib.parse.quote(local_reference, safe='')}"
+        status, payload = self._request("PUT", path)
+        if status == 200:
+            return True
+        if status == 404:
+            # Never initialised on Chapa: there is no link to pay.
+            return True
+        logger.warning(
+            "Chapa refused to cancel %s: HTTP %s %s",
+            local_reference,
+            status,
+            payload.get("message"),
+        )
+        return False
+
     def verify_callback(self, request: Any) -> bool:
         if not self.webhook_secret:
             return False
