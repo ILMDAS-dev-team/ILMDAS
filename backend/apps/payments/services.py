@@ -10,9 +10,12 @@ and the manual bank-transfer review (ILMDAS-525) go through these two functions.
 from __future__ import annotations
 
 import logging
+from contextlib import suppress
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -147,6 +150,61 @@ def update_status(
 SERVICE_NOT_ENABLED_MESSAGE = (
     "Online payment is not enabled for this service yet. Please pay at the library."
 )
+PAYMENT_STARTING_MESSAGE = (
+    "A payment for this item is being started. Please wait a moment and try again."
+)
+PAYMENT_BEING_CONFIRMED_MESSAGE = (
+    "An earlier online payment for this item may have gone through and is being "
+    "confirmed. Please check again shortly, or ask at the library."
+)
+PAYMENT_CLOSED_MESSAGE = "This item was paid or closed while the payment was starting."
+
+# A pending payment with no checkout link is still being started by another request.
+# After this long its request is assumed lost and the payment is treated as stale.
+STARTING_GRACE = timedelta(minutes=5)
+
+
+def _pending_payments(service: str, object_id: int) -> list[Payment]:
+    """Lock the item's pending payments. Call inside a transaction, after locking the item."""
+    return list(
+        Payment.objects.select_for_update()
+        .filter(purpose=service, purpose_id=object_id, status=Payment.Status.PENDING)
+        .order_by("-created_at", "-id")
+    )
+
+
+def _is_resumable(payment: Payment, provider_name: str, charge: chargeable.Charge) -> bool:
+    """A recent checkout for the same provider and amount: hand the same link back."""
+    window = timedelta(minutes=settings.PAYMENTS_CHECKOUT_RESUME_MINUTES)
+    return (
+        payment.provider == provider_name
+        and payment.amount == charge.amount
+        and payment.currency == charge.currency
+        and bool(payment.checkout_url)
+        and payment.created_at >= timezone.now() - window
+    )
+
+
+def _is_starting(payment: Payment) -> bool:
+    return not payment.checkout_url and payment.created_at >= timezone.now() - STARTING_GRACE
+
+
+def _settle_stale(payment: Payment, provider: Any) -> str:
+    """Ask the provider how a stale pending payment ended; return the status to close it with.
+
+    Runs outside any transaction: it may call the provider over the network.
+    """
+    if payment.provider != provider.name:
+        # Started through a provider that is no longer configured: it can't be asked.
+        return Payment.Status.CANCELLED
+    outcome = provider.fetch_status(payment.local_reference)
+    if outcome.status == Payment.Status.SUCCEEDED:
+        # The member may have paid: leave it pending for the verified callback (ILMDAS-65)
+        # or reconciliation (ILMDAS-526) instead of starting a second charge.
+        raise Conflict(PAYMENT_BEING_CONFIRMED_MESSAGE)
+    if outcome.status == Payment.Status.FAILED:
+        return Payment.Status.FAILED
+    return Payment.Status.CANCELLED
 
 
 def start_payment(
@@ -155,10 +213,18 @@ def start_payment(
     """Start (or resume) an online payment for one item of an enabled service.
 
     Returns the payment, with its ``checkout_url``, and whether it was created now.
-    Nothing is created when the service is unknown or not enabled, when no provider
-    is approved, when the item isn't the member's or isn't waiting for payment, or
-    when the provider refuses: the transaction is rolled back. A member who comes back
-    to an item with a pending payment gets that payment again, not a second one.
+
+    Nothing is created when the service is unknown or not enabled, when no provider is
+    approved, or when the item isn't the member's or isn't waiting for payment.
+
+    Concurrency: the item row is locked only for short database steps, and never
+    while the provider is called. An item has at most one live checkout:
+    - a recent one is handed back;
+    - one still being started makes a second click wait (409);
+    - stale ones are checked with the provider and closed before a new one is created.
+    If the provider refuses, the new payment is kept as failed, so the attempt stays on
+    record. Paying at the desk cancels open online payments
+    (``cancel_open_payments``).
     """
     if service not in chargeable.SERVICES:
         raise ValidationError({"service": ["Unknown service."]})
@@ -168,27 +234,31 @@ def start_payment(
     if provider.name == "disabled":
         raise ProviderUnavailable(NOT_APPROVED_MESSAGE)
 
+    # 1. Under the item lock: resume a recent checkout, or find the stale ones.
     with transaction.atomic():
-        # Locks the item, so two clicks at once can't start two payments.
         charge = chargeable.resolve_charge(service, user, object_id)
-        existing = (
-            Payment.objects.select_for_update()
-            .filter(
-                user=user,
-                purpose=service,
-                purpose_id=object_id,
-                status=Payment.Status.PENDING,
-                provider=provider.name,
-                amount=charge.amount,
-                currency=charge.currency,
-            )
-            .exclude(checkout_url="")
-            .order_by("-created_at", "-id")
-            .first()
-        )
-        if existing is not None:
-            return existing, False
+        stale: list[Payment] = []
+        for pending in _pending_payments(service, object_id):
+            if _is_resumable(pending, provider.name, charge):
+                return pending, False
+            if _is_starting(pending):
+                raise Conflict(PAYMENT_STARTING_MESSAGE)
+            stale.append(pending)
 
+    # 2. No lock held: ask the provider how the stale ones ended.
+    closing = {payment.pk: _settle_stale(payment, provider) for payment in stale}
+
+    # 3. Under the item lock again: close the stale ones and record the new payment.
+    #    Anything that changed meanwhile (a second click, a desk payment) is re-checked.
+    with transaction.atomic():
+        charge = chargeable.resolve_charge(service, user, object_id)
+        for pending in _pending_payments(service, object_id):
+            if pending.pk in closing:
+                update_status(pending, status=closing[pending.pk], actor=user, request=request)
+            elif _is_resumable(pending, provider.name, charge):
+                return pending, False
+            else:
+                raise Conflict(PAYMENT_STARTING_MESSAGE)
         payment = create_payment(
             user=user,
             purpose=service,
@@ -199,15 +269,47 @@ def start_payment(
             actor=user,
             request=request,
         )
-        # A refusal raises and rolls the payment back with everything else.
+
+    # 4. No lock held: call the provider. The checkout link was never handed out, so a
+    #    refused or timed-out start can't be paid; it is kept on record as failed.
+    try:
         session = provider.start(payment)
-        payment.checkout_url = session.checkout_url
-        payment.save(update_fields=["checkout_url", "updated_at"])
+    except Exception:
+        # Already closed meanwhile (e.g. paid at the desk)? Then keep that status.
+        with suppress(Conflict):
+            update_status(payment, status=Payment.Status.FAILED, actor=user, request=request)
+        raise
+
+    # 5. Store the link, unless the item was paid or closed while the provider answered.
+    with transaction.atomic():
+        locked = Payment.objects.select_for_update().get(pk=payment.pk)
+        if locked.status != Payment.Status.PENDING:
+            raise Conflict(PAYMENT_CLOSED_MESSAGE)
+        locked.checkout_url = session.checkout_url
+        locked.save(update_fields=["checkout_url", "updated_at"])
     logger.info(
         "Started payment %s for %s %s via %s",
-        payment.local_reference,
+        locked.local_reference,
         service,
         object_id,
         provider.name,
     )
-    return payment, True
+    return locked, True
+
+
+def cancel_open_payments(
+    *, purpose: str, purpose_id: int, actor: Any = None, request: Any = None
+) -> int:
+    """Cancel an item's pending online payments, because it was paid or closed another way.
+
+    Call inside the transaction that settles the item, after locking the item (the same
+    lock order as ``start_payment``). The member's link is then never shown again. If a
+    member still completes an old checkout in an open tab, the verified callback
+    (ILMDAS-65) finds a cancelled payment and reconciliation (ILMDAS-526) refunds it.
+    Returns how many were cancelled.
+    """
+    cancelled = 0
+    for pending in _pending_payments(purpose, purpose_id):
+        update_status(pending, status=Payment.Status.CANCELLED, actor=actor, request=request)
+        cancelled += 1
+    return cancelled
