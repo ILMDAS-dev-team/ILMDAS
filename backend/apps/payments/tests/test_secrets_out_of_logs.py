@@ -127,7 +127,7 @@ def test_an_ordinary_reference_is_still_accepted(api_client, librarian, open_req
 
 
 @pytest.mark.django_db
-def test_the_payment_record_refuses_a_card_number_as_provider_reference(guest):
+def test_a_card_like_provider_reference_is_masked_and_the_payment_still_completes(guest, app_log):
     payment = services.create_payment(
         user=guest,
         purpose=Payment.Purpose.MEMBERSHIP_REQUEST,
@@ -137,15 +137,19 @@ def test_the_payment_record_refuses_a_card_number_as_provider_reference(guest):
         provider=Payment.Provider.CHAPA,
     )
 
-    with pytest.raises(ValidationError) as error:
-        services.update_status(
-            payment, status=Payment.Status.SUCCEEDED, provider_reference=SAMPLE_CARD
-        )
+    updated = services.update_status(
+        payment, status=Payment.Status.SUCCEEDED, provider_reference=f"TX {SAMPLE_CARD}"
+    )
 
-    assert "provider_reference" in error.value.message_dict
-    payment.refresh_from_db()
-    assert payment.provider_reference == ""
-    assert payment.status == Payment.Status.PENDING
+    updated.refresh_from_db()
+    assert updated.status == Payment.Status.SUCCEEDED
+    assert updated.provider_reference == "TX [REDACTED]"
+    assert SAMPLE_DIGITS not in _audit_text()
+    assert "Masked a card-like provider reference" in app_log.getvalue()
+
+
+@pytest.mark.django_db
+def test_the_payment_model_refuses_a_card_number_as_provider_reference(guest):
     with pytest.raises(ValidationError):
         Payment(
             user=guest,
@@ -156,6 +160,59 @@ def test_the_payment_record_refuses_a_card_number_as_provider_reference(guest):
             provider=Payment.Provider.MANUAL,
             provider_reference=SAMPLE_DIGITS,
         ).full_clean()
+
+
+@pytest.mark.django_db
+def test_record_payment_refuses_a_card_number_from_any_caller(guest, open_request):
+    from rest_framework.exceptions import ValidationError as ApiValidationError
+
+    from apps.membership import services as membership_services
+
+    request = MembershipRequest.objects.get(pk=open_request)
+    with pytest.raises(ApiValidationError):
+        membership_services.record_payment(
+            request, method="card", reference=SAMPLE_CARD, actor=None
+        )
+
+    request.refresh_from_db()
+    assert request.payment_reference == ""
+    assert request.status == MembershipRequest.Status.AWAITING_PAYMENT
+    with pytest.raises(ValidationError):
+        request.payment_reference = SAMPLE_DIGITS
+        request.full_clean()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "4000000000006",  # 13 digits: a bank account or receipt number, not a card
+        "1000123456789",  # CBE account numbers are 13 digits
+        "9000000000000009",  # passes Luhn but no card brand starts with 9
+    ],
+)
+def test_genuine_numeric_references_are_accepted(api_client, librarian, open_request, reference):
+    response = _record_payment(
+        api_client, librarian, open_request, {"method": "bank_transfer", "reference": reference}
+    )
+
+    assert response.status_code == 200
+    assert MembershipRequest.objects.get(pk=open_request).payment_reference == reference
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "reference", ["4111.1111.1111.1111", "4111  1111 1111 1111", "4111 - 1111 - 1111 - 1111"]
+)
+def test_card_numbers_with_other_separators_are_refused(
+    api_client, librarian, open_request, reference
+):
+    response = _record_payment(
+        api_client, librarian, open_request, {"method": "card", "reference": reference}
+    )
+
+    assert response.status_code == 400
+    assert MembershipRequest.objects.get(pk=open_request).payment_reference == ""
 
 
 def test_no_card_field_exists_on_the_payment_record():
