@@ -1,4 +1,4 @@
-"""Payments API (ILMDAS-66): the staff reconciliation list."""
+"""Payments API: the staff reconciliation list (ILMDAS-66) and channel status (ILMDAS-64)."""
 
 from __future__ import annotations
 
@@ -9,11 +9,14 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.generics import ListAPIView
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.accounts.permissions import HasRole
 
 from .constants import PAYMENT_STAFF_ROLES
 from .models import Payment
+from .providers import channel_slots
 from .serializers import StaffPaymentSerializer
 
 
@@ -55,3 +58,30 @@ class StaffPaymentListView(ListAPIView):
             end = datetime.combine(_parse_date(date_to, "date_to"), time.max, tz)
             payments = payments.filter(created_at__lte=end)
         return payments
+
+
+class PaymentChannelStatusView(APIView):
+    """Which payment channels are configured and approved (ILMDAS-64).
+
+    Shows the provider and approval state of the local and international slots.
+    Credentials are never part of the answer.
+    """
+
+    permission_classes = [IsAuthenticated, HasRole]
+    required_roles = PAYMENT_STAFF_ROLES
+
+    def get(self, request):
+        return Response(
+            [
+                {
+                    "slot": slot.slot,
+                    "label": slot.label,
+                    "provider": slot.provider,
+                    "provider_label": slot.provider_label,
+                    "configured": slot.configured,
+                    "approved": slot.approved,
+                    "enabled": slot.enabled,
+                }
+                for slot in channel_slots()
+            ]
+        )
