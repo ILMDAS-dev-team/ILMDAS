@@ -272,6 +272,9 @@ PAYMENTS_ENABLED_SERVICES = frozenset(
     if name.strip()
 )
 # Where Chapa sends the payer back to, and where it reports the result.
+# How long a member's pending checkout link is handed back before a fresh payment is
+# started; older ones are checked with the provider and closed (ILMDAS-63).
+PAYMENTS_CHECKOUT_RESUME_MINUTES = int(os.environ.get("PAYMENTS_CHECKOUT_RESUME_MINUTES") or "30")
 PAYMENTS_RETURN_URL = os.environ.get("PAYMENTS_RETURN_URL", "")
 PAYMENTS_CALLBACK_URL = os.environ.get("PAYMENTS_CALLBACK_URL", "")
 CHAPA_BASE_URL = os.environ.get("CHAPA_BASE_URL") or "https://api.chapa.co/v1"
