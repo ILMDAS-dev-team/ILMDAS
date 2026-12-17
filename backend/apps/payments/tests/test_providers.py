@@ -91,6 +91,29 @@ def test_the_disabled_provider_answers_unavailable(payment):
     assert provider.verify_callback(RequestFactory().post("/")) is False
 
 
+@pytest.mark.django_db
+def test_the_api_tells_the_user_to_pay_at_the_library(payment):
+    from apps.core.exceptions import api_exception_handler
+
+    try:
+        get_provider().start(payment)
+    except ProviderUnavailable as exc:
+        response = api_exception_handler(exc, {"request": None})
+
+    assert response.status_code == 503
+    assert response.data["code"] == "unavailable"
+    assert "pay at the library" in response.data["errors"][0]
+
+
+def test_provider_errors_keep_the_generic_message():
+    from apps.core.exceptions import api_exception_handler
+
+    response = api_exception_handler(ProviderError(), {"request": None})
+
+    assert response.status_code == 503
+    assert "errors" not in response.data
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
@@ -324,6 +347,21 @@ def test_chapa_verify_before_payment_is_pending(chapa_http):
     chapa_http[1].append((404, {"status": "failed", "message": "Payment not paid yet"}))
 
     assert ChapaProvider().fetch_status("PAY-1").status == "pending"
+
+
+@override_settings(**CHAPA_ON)
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (401, {"status": "failed", "message": "Invalid API Key", "data": None}),
+        (500, {"status": "failed", "message": "Server error"}),
+    ],
+)
+def test_chapa_verify_errors_are_errors_not_pending(chapa_http, answer):
+    chapa_http[1].append(answer)
+
+    with pytest.raises(ProviderError):
+        ChapaProvider().fetch_status("PAY-1")
 
 
 @override_settings(**CHAPA_ON)
