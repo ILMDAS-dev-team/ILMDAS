@@ -1,10 +1,12 @@
-"""Payments API: the staff reconciliation list (ILMDAS-66) and channel status (ILMDAS-64)."""
+"""Payments API: starting a payment (ILMDAS-63), the staff reconciliation list (ILMDAS-66)
+and channel status (ILMDAS-64)."""
 
 from __future__ import annotations
 
 from datetime import date, datetime, time
 
 from django.utils import timezone
+from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.generics import ListAPIView
 from rest_framework.pagination import PageNumberPagination
@@ -14,10 +16,15 @@ from rest_framework.views import APIView
 
 from apps.accounts.permissions import HasRole
 
+from . import services
 from .constants import PAYMENT_STAFF_ROLES
 from .models import Payment
 from .providers import channel_slots
-from .serializers import StaffPaymentSerializer
+from .serializers import (
+    MemberPaymentSerializer,
+    StaffPaymentSerializer,
+    StartPaymentSerializer,
+)
 
 
 class PaymentPagination(PageNumberPagination):
@@ -84,4 +91,30 @@ class PaymentChannelStatusView(APIView):
                 }
                 for slot in channel_slots()
             ]
+        )
+
+
+class StartPaymentView(APIView):
+    """Start, or resume, an online payment for one item of an enabled service.
+
+    ``POST {"service": "membership_request", "id": 12}`` answers 201 with the payment
+    (amount, currency and the provider's ``checkout_url``) when it is new, or 200 with
+    the pending one the member already started. The amount comes from the item on the
+    server; any amount the browser sends is ignored, and card fields are refused.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = StartPaymentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        payment, created = services.start_payment(
+            user=request.user,
+            service=serializer.validated_data["service"],
+            object_id=serializer.validated_data["id"],
+            request=request,
+        )
+        return Response(
+            MemberPaymentSerializer(payment).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
