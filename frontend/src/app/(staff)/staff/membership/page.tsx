@@ -358,6 +358,9 @@ type PlanDraft = {
   currency: "ETB" | "USD"
   duration_months: string
   loan_limit: string
+  loan_period_days: string
+  fine_per_day: string
+  maximum_fine: string
   requires_documents: boolean
   restricted_archive_access: boolean
   description: string
@@ -374,6 +377,9 @@ const EMPTY_DRAFT: PlanDraft = {
   currency: "ETB",
   duration_months: "12",
   loan_limit: "0",
+  loan_period_days: "14",
+  fine_per_day: "0.00",
+  maximum_fine: "",
   requires_documents: false,
   restricted_archive_access: false,
   description: "",
@@ -390,6 +396,9 @@ function toDraft(plan: ManagedPlan): PlanDraft {
     currency: plan.currency,
     duration_months: String(plan.duration_months),
     loan_limit: String(plan.loan_limit),
+    loan_period_days: String(plan.loan_period_days ?? 14),
+    fine_per_day: plan.fine_per_day ?? "0.00",
+    maximum_fine: plan.maximum_fine ?? "",
     requires_documents: plan.requires_documents,
     restricted_archive_access: plan.restricted_archive_access,
     description: plan.description,
@@ -405,6 +414,9 @@ function toInput(draft: PlanDraft): PlanInput {
     benefits: cleanRichText(draft.benefits),
     duration_months: Number(draft.duration_months),
     loan_limit: Number(draft.loan_limit),
+    loan_period_days: Number(draft.loan_period_days),
+    fine_per_day: draft.fine_per_day.trim() || "0.00",
+    maximum_fine: draft.maximum_fine.trim() || null,
   }
 }
 
@@ -493,7 +505,19 @@ function PlanManager() {
     }
   }
 
-  function input(key: "name" | "slug" | "price" | "duration_months" | "loan_limit", label: string) {
+  function input(
+    key:
+      | "name"
+      | "slug"
+      | "price"
+      | "duration_months"
+      | "loan_limit"
+      | "loan_period_days"
+      | "fine_per_day"
+      | "maximum_fine",
+    label: string,
+    hint?: string
+  ) {
     return (
       <label>
         {label}
@@ -503,6 +527,7 @@ function PlanManager() {
           disabled={saving}
           aria-invalid={fieldErrors[key] ? true : undefined}
         />
+        {hint ? <small>{hint}</small> : null}
         {fieldErrors[key] ? <span role="alert">{fieldErrors[key]}</span> : null}
       </label>
     )
@@ -511,7 +536,10 @@ function PlanManager() {
   return (
     <section className={styles.card} aria-labelledby="plans-heading">
       <h2 id="plans-heading">Membership plans</h2>
-      <p>Set fees, duration and the book subjects each plan opens.</p>
+      <p>
+        Set fees, duration, the physical loan period, overdue fines and the book subjects each plan
+        opens.
+      </p>
       {error ? <p role="alert">{error}</p> : null}
       {plans === null && !error ? <p>Loading...</p> : null}
       {plans && plans.length > 0 ? (
@@ -620,6 +648,17 @@ function PlanManager() {
           </label>
           {input("duration_months", "Duration (months)")}
           {input("loan_limit", "Loan limit")}
+          {input(
+            "loan_period_days",
+            "Loan period (days)",
+            "How long a physical loan lasts before it is due."
+          )}
+          {input(
+            "fine_per_day",
+            "Overdue fine per day",
+            "Use 0.00 to switch automatic overdue fines off."
+          )}
+          {input("maximum_fine", "Maximum overdue fine", "Optional cap on the automatic fine.")}
         </div>
         <fieldset aria-describedby="plan-subjects-hint">
           <legend>Book subjects this plan opens</legend>

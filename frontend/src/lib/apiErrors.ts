@@ -97,6 +97,15 @@ export async function sendJson<T>(
   return (await response.json()) as T
 }
 
+/** GET a binary resource (QR image or PDF), throwing an ApiRequestError when not ok. */
+export async function getBlob(path: string, fallback: string): Promise<Blob> {
+  const { response } = await apiFetch(path, { method: "GET" })
+  if (!response.ok) {
+    throw await readApiError(response, fallback)
+  }
+  return await response.blob()
+}
+
 /** The message to show for any error thrown by the helpers above. */
 export function errorMessage(error: unknown, fallback: string): string {
   return error instanceof ApiRequestError ? error.message : fallback
