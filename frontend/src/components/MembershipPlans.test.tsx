@@ -11,9 +11,11 @@ jest.mock("@/lib/membership", () => ({
   requestPlan: jest.fn(),
   uploadDocument: jest.fn(),
 }))
+jest.mock("@/lib/payments", () => ({ startPayment: jest.fn() }))
 
 import { useAuth } from "@/context/AuthContext"
 import { fetchMyMembership, fetchPlans, requestPlan, uploadDocument } from "@/lib/membership"
+import { startPayment } from "@/lib/payments"
 
 const standard: Plan = {
   id: 1,
@@ -320,4 +322,60 @@ test("a free plan that needs documents is not promised to start at once", async 
 
   expect(await screen.findByRole("button", { name: "Request free plan" })).toBeInTheDocument()
   expect(screen.queryByRole("button", { name: "Start free plan" })).toBeNull()
+})
+
+// ---- Online payment (ILMDAS-63) ----
+
+function awaitingPayment() {
+  ;(useAuth as jest.Mock).mockReturnValue({ user: guest, loading: false })
+  ;(fetchMyMembership as jest.Mock).mockResolvedValue({
+    ...noMembership,
+    requests: [openRequest(standard)],
+    renewal: { ...noMembership.renewal, can_renew: false },
+  })
+}
+
+test("a member sees the server's amount before leaving for Chapa", async () => {
+  awaitingPayment()
+  ;(startPayment as jest.Mock).mockResolvedValue({
+    local_reference: "PAY-0123456789abcdef",
+    purpose: "membership_request",
+    purpose_id: 9,
+    amount: "250.00",
+    currency: "ETB",
+    status: "pending",
+    provider: "chapa",
+    provider_label: "Chapa",
+    checkout_url: "https://checkout.chapa.co/checkout/payment/abc",
+    created_at: "2026-11-28T10:00:00Z",
+  })
+  render(<MembershipPlans />)
+
+  fireEvent.click(await screen.findByRole("button", { name: "Pay online" }))
+
+  const link = await screen.findByRole("link", { name: "Continue to Chapa" })
+  expect(link).toHaveAttribute("href", "https://checkout.chapa.co/checkout/payment/abc")
+  const note = screen.getByText(/never asks for your card details/)
+  expect(within(note).getByText("ETB 250.00")).toBeInTheDocument()
+  expect(startPayment).toHaveBeenCalledWith("membership_request", 9)
+  // Card details are entered on the provider's page only.
+  expect(screen.queryByLabelText(/card/i)).toBeNull()
+  expect(document.querySelector('input[autocomplete^="cc-"]')).toBeNull()
+})
+
+test("when online payment is off the member is told to pay at the library", async () => {
+  awaitingPayment()
+  ;(startPayment as jest.Mock).mockRejectedValue(
+    new ApiRequestError(
+      "Online payment is not enabled for this service yet. Please pay at the library.",
+      503
+    )
+  )
+  render(<MembershipPlans />)
+
+  fireEvent.click(await screen.findByRole("button", { name: "Pay online" }))
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Please pay at the library.")
+  expect(screen.queryByRole("link", { name: /Continue to/ })).toBeNull()
+  expect(screen.getByText(/Pay at the library desk/)).toBeInTheDocument()
 })

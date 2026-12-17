@@ -33,6 +33,7 @@ from apps.core.content_type import detect_mime_type
 from apps.core.exceptions import Conflict, ServiceUnavailable
 from apps.core.redaction import validate_no_card_number
 from apps.core.storage import ObjectStorage, ObjectStorageError
+from apps.payments.services import cancel_open_payments
 
 from .constants import (
     ALLOWED_DOCUMENT_TYPES,
@@ -358,6 +359,10 @@ def record_payment(
         locked.payment_recorded_by = actor
         locked.status = MembershipRequest.Status.AWAITING_APPROVAL
         locked.save()
+        # Paid at the desk: close any open online checkout so it can't be paid twice.
+        cancel_open_payments(
+            purpose="membership_request", purpose_id=locked.pk, actor=actor, request=request
+        )
     _audit(
         "membership.payment_recorded",
         actor,
@@ -505,6 +510,9 @@ def reject(
         locked.decided_by = actor
         locked.decided_at = timezone.now()
         locked.save()
+        cancel_open_payments(
+            purpose="membership_request", purpose_id=locked.pk, actor=actor, request=request
+        )
     _audit("membership.rejected", actor, locked, request, reason=reason, was_paid=was_paid)
     return locked
 

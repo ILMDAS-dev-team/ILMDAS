@@ -81,3 +81,12 @@ class PaymentProvider(ABC):
 
     @abstractmethod
     def fetch_status(self, local_reference: str) -> ProviderStatus: ...
+
+    def cancel(self, local_reference: str) -> bool:
+        """Expire the checkout on the provider's side, so it can no longer be paid.
+
+        Returns True when the checkout is now unpayable (cancelled, or never existed),
+        False when the provider refused (e.g. it was already paid). Providers without a
+        cancel API return False. May raise ``ProviderError`` when unreachable.
+        """
+        return False

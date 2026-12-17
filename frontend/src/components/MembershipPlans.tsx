@@ -15,6 +15,7 @@ import {
   type MyMembership,
   type Plan,
 } from "@/lib/membership"
+import { startPayment, type MemberPayment } from "@/lib/payments"
 
 function formatDate(value: string): string {
   return new Date(value).toLocaleDateString()
@@ -47,6 +48,69 @@ function RequestProgress({ status }: { status: MembershipRequest["status"] }) {
         )
       })}
     </ol>
+  )
+}
+
+/**
+ * Pay a request online (ILMDAS-63). The server sets the amount; the member sees it before
+ * leaving for the provider's page, where any card details are entered.
+ */
+function PayOnline({ requestId }: { requestId: number }) {
+  const [payment, setPayment] = useState<MemberPayment | null>(null)
+  const [starting, setStarting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function start() {
+    setStarting(true)
+    setError(null)
+    try {
+      setPayment(await startPayment("membership_request", requestId))
+    } catch (caught) {
+      setError(errorMessage(caught, "Online payment could not be started."))
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  return (
+    <div className="membership-upload-box">
+      {payment ? (
+        <>
+          <p className="membership-upload-note">
+            You will pay{" "}
+            <strong>
+              {payment.currency} {payment.amount}
+            </strong>{" "}
+            on {payment.provider_label}&apos;s secure page. ILMDAS never asks for your card details.
+            Reference: {payment.local_reference}.
+          </p>
+          <a
+            className="button button--dark membership-cta-btn"
+            href={payment.checkout_url}
+            rel="noopener noreferrer"
+          >
+            Continue to {payment.provider_label}
+          </a>
+        </>
+      ) : (
+        <>
+          <p className="membership-upload-note">Or pay online with Chapa.</p>
+          <button
+            type="button"
+            className="button button--dark membership-cta-btn"
+            onClick={start}
+            disabled={starting}
+          >
+            {starting ? "Starting…" : "Pay online"}
+          </button>
+        </>
+      )}
+      {error ? (
+        <p className="membership-alert" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
   )
 }
 
@@ -91,9 +155,12 @@ function OpenRequestPanel({
       </div>
 
       {request.status === "awaiting_payment" ? (
-        <p className="membership-status-hint">
-          Pay at the library desk. Staff will record the payment and review your request.
-        </p>
+        <>
+          <p className="membership-status-hint">
+            Pay at the library desk. Staff will record the payment and review your request.
+          </p>
+          <PayOnline requestId={request.id} />
+        </>
       ) : null}
       {request.status === "awaiting_approval" ? (
         <p className="membership-status-hint">

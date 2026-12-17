@@ -26,6 +26,8 @@ class FakeProvider(PaymentProvider):
     sent: ClassVar[list[str]] = []
     #: What ``fetch_status`` reports, by local reference. Defaults to pending.
     outcomes: ClassVar[dict[str, ProviderStatus]] = {}
+    #: Local references cancelled, in order.
+    cancelled: ClassVar[list[str]] = []
 
     def __init__(self) -> None:
         if getattr(settings, "ENVIRONMENT", "") == "production":
@@ -35,6 +37,7 @@ class FakeProvider(PaymentProvider):
     def reset(cls) -> None:
         cls.sent = []
         cls.outcomes = {}
+        cls.cancelled = []
 
     def start(self, payment: Any) -> CheckoutSession:
         self.sent.append(payment.local_reference)
@@ -45,3 +48,10 @@ class FakeProvider(PaymentProvider):
 
     def fetch_status(self, local_reference: str) -> ProviderStatus:
         return self.outcomes.get(local_reference, ProviderStatus(status="pending"))
+
+    def cancel(self, local_reference: str) -> bool:
+        """Like Chapa: a paid or failed checkout can't be cancelled."""
+        if self.fetch_status(local_reference).status in ("succeeded", "failed"):
+            return False
+        self.cancelled.append(local_reference)
+        return True
