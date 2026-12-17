@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from django.db import connection
 from django.test import override_settings
+from django.utils import timezone
 
 from apps.accounts.testing import make_user
+from apps.membership import services as membership_services
 from apps.membership.models import MembershipRequest
 from apps.membership.testing import make_plan
+from apps.payments import services
 from apps.payments.models import Payment
-from apps.payments.providers import ProviderError
+from apps.payments.providers import ProviderError, ProviderStatus
 from apps.payments.providers.fake import FakeProvider
 
 URL = "/api/v1/payments/"
@@ -192,16 +197,24 @@ def test_card_fields_are_refused(api_client, member, request_id):
 
 @pytest.mark.django_db
 @override_settings(**ENABLED)
-def test_a_provider_refusal_leaves_no_payment_behind(api_client, member, request_id, monkeypatch):
+def test_a_provider_refusal_is_kept_as_failed_and_can_be_retried(
+    api_client, member, request_id, monkeypatch
+):
     def refuse(self, payment):
         raise ProviderError()
 
     monkeypatch.setattr(FakeProvider, "start", refuse)
-
     response = _start(api_client, member, {"service": "membership_request", "id": request_id})
 
     assert response.status_code == 503
-    assert not Payment.objects.exists()
+    failed = Payment.objects.get()
+    assert failed.status == "failed"
+    assert failed.checkout_url == ""
+
+    monkeypatch.undo()
+    again = _start(api_client, member, {"service": "membership_request", "id": request_id})
+    assert again.status_code == 201
+    assert again.data["local_reference"] != failed.local_reference
 
 
 @pytest.mark.django_db
@@ -209,3 +222,202 @@ def test_anonymous_users_cannot_start_a_payment(api_client):
     response = api_client.post(URL, {"service": "membership_request", "id": 1}, format="json")
 
     assert response.status_code in (401, 403)
+
+
+# ---- Stale, starting and superseded payments (review of PR #56) ----
+
+
+def _age(local_reference, minutes):
+    Payment.objects.filter(local_reference=local_reference).update(
+        created_at=timezone.now() - timedelta(minutes=minutes)
+    )
+
+
+@pytest.mark.django_db
+@override_settings(**ENABLED, PAYMENTS_CHECKOUT_RESUME_MINUTES=30)
+def test_a_stale_checkout_is_closed_and_a_fresh_one_started(api_client, member, request_id):
+    first = _start(api_client, member, {"service": "membership_request", "id": request_id})
+    _age(first.data["local_reference"], 31)
+
+    again = _start(api_client, member, {"service": "membership_request", "id": request_id})
+
+    assert again.status_code == 201
+    assert again.data["local_reference"] != first.data["local_reference"]
+    old = Payment.objects.get(local_reference=first.data["local_reference"])
+    assert old.status == "cancelled"
+    assert Payment.objects.filter(status="pending").count() == 1
+
+
+@pytest.mark.django_db
+@override_settings(**ENABLED)
+def test_a_stale_checkout_the_provider_says_failed_is_closed_as_failed(
+    api_client, member, request_id
+):
+    first = _start(api_client, member, {"service": "membership_request", "id": request_id})
+    _age(first.data["local_reference"], 120)
+    FakeProvider.outcomes[first.data["local_reference"]] = ProviderStatus(status="failed")
+
+    again = _start(api_client, member, {"service": "membership_request", "id": request_id})
+
+    assert again.status_code == 201
+    assert Payment.objects.get(local_reference=first.data["local_reference"]).status == "failed"
+
+
+@pytest.mark.django_db
+@override_settings(**ENABLED)
+def test_a_stale_checkout_that_may_have_been_paid_blocks_a_second_charge(
+    api_client, member, request_id
+):
+    first = _start(api_client, member, {"service": "membership_request", "id": request_id})
+    _age(first.data["local_reference"], 120)
+    FakeProvider.outcomes[first.data["local_reference"]] = ProviderStatus(status="succeeded")
+
+    again = _start(api_client, member, {"service": "membership_request", "id": request_id})
+
+    assert again.status_code == 409
+    assert "being confirmed" in again.data["errors"][0]
+    assert Payment.objects.get().status == "pending"
+
+
+@pytest.mark.django_db
+@override_settings(**ENABLED)
+def test_a_payment_still_being_started_makes_a_second_click_wait(api_client, member, request_id):
+    first = _start(api_client, member, {"service": "membership_request", "id": request_id})
+    Payment.objects.update(checkout_url="")
+
+    again = _start(api_client, member, {"service": "membership_request", "id": request_id})
+
+    assert again.status_code == 409
+    assert Payment.objects.get().local_reference == first.data["local_reference"]
+
+
+@pytest.mark.django_db
+@override_settings(**ENABLED)
+def test_a_start_abandoned_mid_way_is_treated_as_stale(api_client, member, request_id):
+    first = _start(api_client, member, {"service": "membership_request", "id": request_id})
+    Payment.objects.update(checkout_url="")
+    _age(first.data["local_reference"], 6)
+
+    again = _start(api_client, member, {"service": "membership_request", "id": request_id})
+
+    assert again.status_code == 201
+    assert Payment.objects.get(local_reference=first.data["local_reference"]).status == "cancelled"
+
+
+@pytest.mark.django_db
+@override_settings(**ENABLED)
+def test_a_payment_with_another_provider_is_closed_not_resumed(api_client, member, request_id):
+    first = _start(api_client, member, {"service": "membership_request", "id": request_id})
+    Payment.objects.update(provider="chapa")
+
+    again = _start(api_client, member, {"service": "membership_request", "id": request_id})
+
+    assert again.status_code == 201
+    assert Payment.objects.get(local_reference=first.data["local_reference"]).status == "cancelled"
+    assert Payment.objects.filter(status="pending").count() == 1
+
+
+# ---- Paid or closed another way ----
+
+
+@pytest.mark.django_db
+@override_settings(**ENABLED)
+def test_paying_at_the_desk_cancels_the_open_checkout(api_client, member, request_id):
+    _start(api_client, member, {"service": "membership_request", "id": request_id})
+    librarian = make_user("librarian1", email="lib1@example.org")
+
+    membership_services.record_payment(
+        MembershipRequest.objects.get(pk=request_id),
+        method="cash",
+        reference="R-1",
+        actor=librarian,
+    )
+
+    assert Payment.objects.get().status == "cancelled"
+
+
+@pytest.mark.django_db
+@override_settings(**ENABLED)
+def test_rejecting_the_request_cancels_the_open_checkout(api_client, member, request_id):
+    _start(api_client, member, {"service": "membership_request", "id": request_id})
+    librarian = make_user("librarian1", email="lib1@example.org")
+
+    membership_services.reject(
+        MembershipRequest.objects.get(pk=request_id), actor=librarian, reason="Duplicate."
+    )
+
+    assert Payment.objects.get().status == "cancelled"
+
+
+@pytest.mark.django_db
+@override_settings(**ENABLED)
+def test_no_link_is_handed_out_if_the_desk_payment_lands_during_the_start(
+    api_client, member, request_id, monkeypatch
+):
+    librarian = make_user("librarian1", email="lib1@example.org")
+    real_start = FakeProvider.start
+
+    def paid_at_desk_meanwhile(self, payment):
+        membership_services.record_payment(
+            MembershipRequest.objects.get(pk=request_id),
+            method="cash",
+            reference="R-2",
+            actor=librarian,
+        )
+        return real_start(self, payment)
+
+    monkeypatch.setattr(FakeProvider, "start", paid_at_desk_meanwhile)
+
+    response = _start(api_client, member, {"service": "membership_request", "id": request_id})
+
+    assert response.status_code == 409
+    payment = Payment.objects.get()
+    assert payment.status == "cancelled"
+    assert payment.checkout_url == ""
+
+
+# ---- Concurrency ----
+
+
+@pytest.mark.django_db
+@override_settings(**ENABLED)
+def test_no_lock_is_held_while_the_provider_is_called(member, request_id, monkeypatch):
+    real_start = FakeProvider.start
+    depth_at_call = []
+
+    def spy(self, payment):
+        depth_at_call.append(len(connection.savepoint_ids))
+        return real_start(self, payment)
+
+    monkeypatch.setattr(FakeProvider, "start", spy)
+    outside = len(connection.savepoint_ids)
+
+    services.start_payment(user=member, service="membership_request", object_id=request_id)
+
+    # Same depth as the caller: no transaction of start_payment is open (its row locks
+    # on the request and payment are released) while the provider answers.
+    assert depth_at_call == [outside]
+
+
+@pytest.mark.django_db
+@override_settings(**ENABLED)
+def test_a_provider_error_after_a_desk_payment_keeps_the_cancellation(
+    api_client, member, request_id, monkeypatch
+):
+    librarian = make_user("librarian1", email="lib1@example.org")
+
+    def paid_at_desk_then_refused(self, payment):
+        membership_services.record_payment(
+            MembershipRequest.objects.get(pk=request_id),
+            method="cash",
+            reference="R-3",
+            actor=librarian,
+        )
+        raise ProviderError()
+
+    monkeypatch.setattr(FakeProvider, "start", paid_at_desk_then_refused)
+
+    response = _start(api_client, member, {"service": "membership_request", "id": request_id})
+
+    assert response.status_code == 503
+    assert Payment.objects.get().status == "cancelled"
