@@ -2,8 +2,9 @@
 
 from django.urls import path
 
-from .views import StaffPaymentListView
+from .views import PaymentChannelStatusView, StaffPaymentListView
 
 urlpatterns = [
     path("manage/payments/", StaffPaymentListView.as_view(), name="payment-staff-list"),
+    path("manage/channels/", PaymentChannelStatusView.as_view(), name="payment-channel-status"),
 ]

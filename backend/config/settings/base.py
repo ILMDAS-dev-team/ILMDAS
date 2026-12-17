@@ -250,6 +250,27 @@ CORS_ALLOW_HEADERS = (*default_cors_headers, "x-correlation-id")
 # Django checks the Origin header of unsafe requests against this list.
 CSRF_TRUSTED_ORIGINS = list(CORS_ALLOWED_ORIGINS)
 
+# Payments (ILMDAS-64). Online payment stays off until a provider is chosen and a
+# channel is approved: "disabled" answers every attempt with a controlled 503. "chapa"
+# is the approved gateway; "fake" is for tests and refuses to run in production.
+# Secrets are read here from the environment only, never stored in the database.
+PAYMENTS_PROVIDER = (os.environ.get("PAYMENTS_PROVIDER") or "disabled").strip().lower()
+# One local slot (Telebirr, CBE Birr, banks) and one international slot (VISA /
+# Mastercard). A slot takes payments only once it is approved.
+PAYMENTS_LOCAL_CHANNEL_APPROVED = (
+    os.environ.get("PAYMENTS_LOCAL_CHANNEL_APPROVED") or "false"
+).strip().lower() in ("true", "1", "yes")
+PAYMENTS_INTERNATIONAL_CHANNEL_APPROVED = (
+    os.environ.get("PAYMENTS_INTERNATIONAL_CHANNEL_APPROVED") or "false"
+).strip().lower() in ("true", "1", "yes")
+# Where Chapa sends the payer back to, and where it reports the result.
+PAYMENTS_RETURN_URL = os.environ.get("PAYMENTS_RETURN_URL", "")
+PAYMENTS_CALLBACK_URL = os.environ.get("PAYMENTS_CALLBACK_URL", "")
+CHAPA_BASE_URL = os.environ.get("CHAPA_BASE_URL") or "https://api.chapa.co/v1"
+CHAPA_SECRET_KEY = os.environ.get("CHAPA_SECRET_KEY", "")
+CHAPA_WEBHOOK_SECRET = os.environ.get("CHAPA_WEBHOOK_SECRET", "")
+CHAPA_TIMEOUT_SECONDS = int(os.environ.get("CHAPA_TIMEOUT_SECONDS") or "15")
+
 # Logging (ILMDAS-67). Every handler runs the redacting filter first, so card numbers,
 # bearer tokens, provider keys and secret-looking values are masked whatever logger
 # wrote them. Django's own loggers are routed through the same handlers instead of
