@@ -13,6 +13,7 @@ import logging
 from contextlib import suppress
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from typing import Any
 
 from django.conf import settings
@@ -204,7 +205,38 @@ def _settle_stale(payment: Payment, provider: Any) -> str:
         raise Conflict(PAYMENT_BEING_CONFIRMED_MESSAGE)
     if outcome.status == Payment.Status.FAILED:
         return Payment.Status.FAILED
+    # Expire the link on the provider first, so it can't be paid after it is closed here.
+    if not provider.cancel(payment.local_reference):
+        latest = provider.fetch_status(payment.local_reference)
+        if latest.status == Payment.Status.SUCCEEDED:
+            # Paid between the two calls.
+            raise Conflict(PAYMENT_BEING_CONFIRMED_MESSAGE)
+        if latest.status == Payment.Status.FAILED:
+            return Payment.Status.FAILED
+        logger.warning("Could not expire stale checkout %s", payment.local_reference)
     return Payment.Status.CANCELLED
+
+
+def _expire_quietly(provider_name: str, local_references: list[str]) -> None:
+    """Best effort: expire checkouts on the provider. Never raises; runs with no lock held.
+
+    A link that could not be expired is logged. If it is still paid, the verified
+    callback (ILMDAS-65) finds the closed payment and reconciliation (ILMDAS-526) refunds it.
+    """
+    try:
+        provider = get_provider()
+    except Exception:  # noqa: BLE001 - the payment is already closed locally
+        logger.warning("No provider to expire checkouts %s", local_references)
+        return
+    if provider.name != provider_name:
+        logger.warning("Provider changed: could not expire checkouts %s", local_references)
+        return
+    for reference in local_references:
+        try:
+            if not provider.cancel(reference):
+                logger.warning("Provider refused to expire checkout %s", reference)
+        except Exception:  # noqa: BLE001 - logged; reconciliation catches a late payment
+            logger.warning("Could not reach the provider to expire checkout %s", reference)
 
 
 def start_payment(
@@ -278,15 +310,21 @@ def start_payment(
         # Already closed meanwhile (e.g. paid at the desk)? Then keep that status.
         with suppress(Conflict):
             update_status(payment, status=Payment.Status.FAILED, actor=user, request=request)
+        # A timed-out start may still exist on the provider: expire it.
+        _expire_quietly(provider.name, [payment.local_reference])
         raise
 
     # 5. Store the link, unless the item was paid or closed while the provider answered.
     with transaction.atomic():
         locked = Payment.objects.select_for_update().get(pk=payment.pk)
-        if locked.status != Payment.Status.PENDING:
-            raise Conflict(PAYMENT_CLOSED_MESSAGE)
-        locked.checkout_url = session.checkout_url
-        locked.save(update_fields=["checkout_url", "updated_at"])
+        closed_meanwhile = locked.status != Payment.Status.PENDING
+        if not closed_meanwhile:
+            locked.checkout_url = session.checkout_url
+            locked.save(update_fields=["checkout_url", "updated_at"])
+    if closed_meanwhile:
+        # The link was never handed out; expire it on the provider too.
+        _expire_quietly(provider.name, [payment.local_reference])
+        raise Conflict(PAYMENT_CLOSED_MESSAGE)
     logger.info(
         "Started payment %s for %s %s via %s",
         locked.local_reference,
@@ -303,13 +341,17 @@ def cancel_open_payments(
     """Cancel an item's pending online payments, because it was paid or closed another way.
 
     Call inside the transaction that settles the item, after locking the item (the same
-    lock order as ``start_payment``). The member's link is then never shown again. If a
-    member still completes an old checkout in an open tab, the verified callback
-    (ILMDAS-65) finds a cancelled payment and reconciliation (ILMDAS-526) refunds it.
+    lock order as ``start_payment``). The member's link is never shown again, and after
+    the commit the link is expired on the provider too. If that fails and a member still
+    completes an old checkout in an open tab, the verified callback (ILMDAS-65) finds a
+    cancelled payment and reconciliation (ILMDAS-526) refunds it.
     Returns how many were cancelled.
     """
-    cancelled = 0
+    by_provider: dict[str, list[str]] = {}
     for pending in _pending_payments(purpose, purpose_id):
         update_status(pending, status=Payment.Status.CANCELLED, actor=actor, request=request)
-        cancelled += 1
-    return cancelled
+        by_provider.setdefault(pending.provider, []).append(pending.local_reference)
+    # Expire the links on the provider once committed: no network call under the lock.
+    for provider_name, references in by_provider.items():
+        transaction.on_commit(partial(_expire_quietly, provider_name, references))
+    return sum(len(references) for references in by_provider.values())
