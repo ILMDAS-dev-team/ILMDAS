@@ -28,9 +28,11 @@ if TYPE_CHECKING:
 
 
 class ProviderUnavailable(ServiceUnavailable):
-    """Online payment can't be used right now. Answers 503 with a safe message."""
+    """Online payment can't be used right now. Answers 503 and passes its own
+    message on to the user, so it must only ever hold code-authored text."""
 
     default_detail = "Online payment is not available at the moment."
+    public_reason = True
 
 
 class ProviderError(ServiceUnavailable):

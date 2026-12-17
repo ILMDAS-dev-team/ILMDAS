@@ -87,6 +87,10 @@ def classify(exc: Exception) -> tuple[str, int, object | None]:
         return "conflict", 409, [str(reason)] if has_reason else None
     if isinstance(exc, Throttled):
         return "rate_limit", 429, None
+    if getattr(exc, "public_reason", False):
+        # A code-authored explanation meant for the user (e.g. "online payment is not
+        # available yet, please pay at the library") is passed on, like Conflict.
+        return "unavailable", 503, [str(getattr(exc, "detail", ""))]
     status_code = getattr(exc, "status_code", 500)
     if status_code >= 500:
         return "unavailable", 503, None
