@@ -31,6 +31,7 @@ from apps.accounts.models import Role, UserRole
 from apps.audit.models import record_audit_event
 from apps.core.content_type import detect_mime_type
 from apps.core.exceptions import Conflict, ServiceUnavailable
+from apps.core.redaction import validate_no_card_number
 from apps.core.storage import ObjectStorage, ObjectStorageError
 
 from .constants import (
@@ -339,7 +340,14 @@ def record_payment(
     actor: Any,
     request: Any = None,
 ) -> MembershipRequest:
-    """Mark a request as paid. Staff call this today; provider callbacks will later."""
+    """Mark a request as paid. Staff call this today; provider callbacks will later.
+
+    A card number is never stored as the reference (ILMDAS-67), whoever calls this.
+    """
+    try:
+        validate_no_card_number(reference)
+    except DjangoValidationError as error:
+        raise ValidationError({"reference": error.messages}) from None
     with transaction.atomic():
         locked = MembershipRequest.objects.select_for_update().get(pk=membership_request.pk)
         if locked.status != MembershipRequest.Status.AWAITING_PAYMENT:
