@@ -17,6 +17,7 @@ from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
 
+from apps.core.redaction import validate_no_card_number
 from apps.membership.models import Currency, MembershipRequest
 
 from .constants import LOCAL_REFERENCE_PREFIX
@@ -67,7 +68,9 @@ class Payment(models.Model):
     provider = models.CharField(max_length=16, choices=Provider.choices)
     # Often known only after the provider reports how the payer paid.
     channel = models.CharField(max_length=32, choices=Channel.choices, blank=True)
-    provider_reference = models.CharField(max_length=128, blank=True)
+    provider_reference = models.CharField(
+        max_length=128, blank=True, validators=[validate_no_card_number]
+    )
 
     status = models.CharField(
         max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True

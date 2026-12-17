@@ -7,6 +7,8 @@ from typing import Any
 from django.conf import settings
 from django.db import models
 
+from apps.core.redaction import redact_data
+
 
 class AuditRecordImmutable(Exception):
     """Raised when code tries to change or remove an audit record (FR-SEC-009 in SRS v1.0)."""
@@ -82,33 +84,9 @@ class AuditRecord(models.Model):
 
 
 def sanitize_audit_details(data: Any) -> Any:
-    """Recursively scrub sensitive fields (passwords, tokens, secrets, credentials, api keys)."""
-    if isinstance(data, dict):
-        sanitized = {}
-        for k, v in data.items():
-            normalized_k = str(k).lower().replace("_", "").replace("-", "")
-            if any(
-                sensitive in normalized_k
-                for sensitive in (
-                    "password",
-                    "secret",
-                    "token",
-                    "credential",
-                    "apikey",
-                    "privatekey",
-                    "authorization",
-                    "cookie",
-                    "session",
-                    "otp",
-                )
-            ):
-                sanitized[k] = "[REDACTED]"
-            else:
-                sanitized[k] = sanitize_audit_details(v)
-        return sanitized
-    if isinstance(data, list):
-        return [sanitize_audit_details(item) for item in data]
-    return data
+    """Recursively scrub sensitive fields (passwords, tokens, secrets, credentials, api
+    keys, card data) and mask card numbers inside text values (ILMDAS-67)."""
+    return redact_data(data)
 
 
 def record_audit_event(

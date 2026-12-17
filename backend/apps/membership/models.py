@@ -21,6 +21,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.catalogue.models import Resource
+from apps.core.redaction import validate_no_card_number
 
 
 class Currency(models.TextChoices):
@@ -244,7 +245,9 @@ class MembershipRequest(models.Model):
     currency = models.CharField(max_length=3, choices=Currency.choices)
 
     payment_method = models.CharField(max_length=32, choices=PaymentMethod.choices, blank=True)
-    payment_reference = models.CharField(max_length=128, blank=True)
+    payment_reference = models.CharField(
+        max_length=128, blank=True, validators=[validate_no_card_number]
+    )
     paid_at = models.DateTimeField(null=True, blank=True)
     payment_recorded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

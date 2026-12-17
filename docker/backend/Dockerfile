@@ -38,9 +38,6 @@ ENV PYTHONUNBUFFERED=1 \
 
 EXPOSE 8010
 
-CMD ["sh", "-c", "gunicorn config.wsgi:application \
-    --bind 0.0.0.0:8010 \
-    --workers ${GUNICORN_WORKERS:-4} \
-    --timeout 120 \
-    --access-logfile - \
-    --error-logfile -"]
+# Bind, workers, timeout and the redacted error/access logs are set in
+# config/gunicorn.conf.py (GUNICORN_WORKERS still sets the worker count).
+CMD ["gunicorn", "config.wsgi:application", "--config", "config/gunicorn.conf.py"]

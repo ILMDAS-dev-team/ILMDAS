@@ -6,6 +6,8 @@ from rest_framework import serializers
 
 from apps.accounts.serializers import ContactVisibilitySerializerMixin
 from apps.catalogue.models import Resource
+from apps.core.redaction import validate_no_card_number
+from apps.core.serializers import RejectCardDataMixin
 
 from .models import (
     Member,
@@ -246,9 +248,10 @@ class CreateRequestSerializer(serializers.Serializer):
     plan = serializers.SlugRelatedField(slug_field="slug", queryset=MembershipPlan.objects.all())
 
 
-class RecordPaymentSerializer(serializers.Serializer):
+class RecordPaymentSerializer(RejectCardDataMixin, serializers.Serializer):
     method = serializers.ChoiceField(choices=MembershipRequest.PaymentMethod.choices)
-    reference = serializers.CharField(max_length=128)
+    # A receipt or transaction reference, never a card number (ILMDAS-67).
+    reference = serializers.CharField(max_length=128, validators=[validate_no_card_number])
 
 
 class RejectSerializer(serializers.Serializer):
