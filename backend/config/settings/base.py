@@ -263,6 +263,14 @@ PAYMENTS_LOCAL_CHANNEL_APPROVED = (
 PAYMENTS_INTERNATIONAL_CHANNEL_APPROVED = (
     os.environ.get("PAYMENTS_INTERNATIONAL_CHANNEL_APPROVED") or "false"
 ).strip().lower() in ("true", "1", "yes")
+# Services members may pay for online (ILMDAS-63), comma-separated. Empty until the
+# fees are approved: e.g. "membership_request". The amount always comes from the
+# service itself (a membership request's price), never from the browser.
+PAYMENTS_ENABLED_SERVICES = frozenset(
+    name.strip()
+    for name in (os.environ.get("PAYMENTS_ENABLED_SERVICES") or "").split(",")
+    if name.strip()
+)
 # Where Chapa sends the payer back to, and where it reports the result.
 PAYMENTS_RETURN_URL = os.environ.get("PAYMENTS_RETURN_URL", "")
 PAYMENTS_CALLBACK_URL = os.environ.get("PAYMENTS_CALLBACK_URL", "")
