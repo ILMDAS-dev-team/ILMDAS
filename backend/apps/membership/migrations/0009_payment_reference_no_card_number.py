@@ -7,7 +7,7 @@ import apps.core.redaction
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0007_plan_covered_subjects"),
+        ("membership", "0008_membershipplan_fine_per_day_and_more"),
     ]
 
     operations = [
