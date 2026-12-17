@@ -155,11 +155,12 @@ class ChapaProvider(PaymentProvider):
     def fetch_status(self, local_reference: str) -> ProviderStatus:
         path = f"/transaction/verify/{urllib.parse.quote(local_reference, safe='')}"
         status, payload = self._request("GET", path)
-        data = payload.get("data") or {}
-        if status == 404 or not data:
+        if status == 404:
             # Chapa answers 404 until the payer has paid.
             return ProviderStatus(status="pending")
         if status != 200:
+            # A rejected key or a Chapa outage is an error, never "still pending":
+            # otherwise a broken setup would leave payments pending forever.
             logger.warning(
                 "Chapa verify failed for %s: HTTP %s %s",
                 local_reference,
@@ -167,6 +168,9 @@ class ChapaProvider(PaymentProvider):
                 payload.get("message"),
             )
             raise ProviderError()
+        data = payload.get("data") or {}
+        if not data:
+            return ProviderStatus(status="pending")
         if data.get("tx_ref") and data["tx_ref"] != local_reference:
             logger.warning("Chapa verify returned another tx_ref for %s", local_reference)
             raise ProviderError()
