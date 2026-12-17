@@ -8,6 +8,7 @@ and the manual bank-transfer review (ILMDAS-525) go through these two functions.
 
 from __future__ import annotations
 
+import logging
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -17,9 +18,11 @@ from django.utils import timezone
 
 from apps.audit.models import record_audit_event
 from apps.core.exceptions import Conflict
-from apps.core.redaction import validate_no_card_number
+from apps.core.redaction import find_card_number, mask_card_numbers
 
 from .models import Payment
+
+logger = logging.getLogger("ilmdas.payments")
 
 
 def _audit(action: str, actor: Any, payment: Payment, request: Any) -> None:
@@ -91,7 +94,7 @@ def update_status(
     """Move a pending payment to a final status, once.
 
     The local reference never changes. The provider reference and channel are added
-    when given. Repeating the same final status (e.g. a duplicate callback) changes
+    when given; a card number inside the reference is masked, not stored (ILMDAS-67). Repeating the same final status (e.g. a duplicate callback) changes
     nothing; any other change to a final payment is refused.
     """
     if status not in Payment.FINAL_STATUSES:
@@ -99,10 +102,11 @@ def update_status(
         raise ValidationError({"status": [f"Use one of: {choices}."]})
     if channel and channel not in Payment.Channel.values:
         raise ValidationError({"channel": ["Unknown payment channel."]})
-    try:
-        validate_no_card_number(provider_reference)
-    except ValidationError as error:
-        raise ValidationError({"provider_reference": error.messages}) from None
+    if find_card_number(provider_reference, strict=True):
+        # Never store a card number, but never leave a paid payment pending over a
+        # reference that only looks like one either: keep it with the digits masked.
+        logger.warning("Masked a card-like provider reference on payment %s", payment.pk)
+        provider_reference = mask_card_numbers(provider_reference)
 
     with transaction.atomic():
         locked = Payment.objects.select_for_update().get(pk=payment.pk)
