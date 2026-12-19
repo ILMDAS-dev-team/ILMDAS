@@ -108,7 +108,14 @@ export const ACCESS_LEVEL_FOR_SCOPE: Record<AccessScope, AccessLevel> = {
   staff_only: "staff",
 }
 
-export type ResourceStatus = "draft" | "published"
+export type ResourceStatus = "draft" | "pending_review" | "published" | "archived"
+
+export const RESOURCE_STATUS_LABELS: Record<ResourceStatus, string> = {
+  draft: "Draft",
+  pending_review: "Pending review",
+  published: "Published",
+  archived: "Archived",
+}
 
 export type IndexStatus = "not_indexed" | "indexed" | "failed"
 
@@ -249,13 +256,16 @@ export const DEFAULT_METADATA: CatalogueMetadata = {
   ],
   ownerships: [
     { value: "library", label: "Library owned" },
+    { value: "licensed_digital", label: "Licensed digital" },
     { value: "external", label: "External" },
   ],
   categories: LEGACY_CATEGORIES.map(({ value, label }) => ({ value, label })),
   category_options: LEGACY_CATEGORIES,
   statuses: [
     { value: "draft", label: "Draft" },
+    { value: "pending_review", label: "Pending review" },
     { value: "published", label: "Published" },
+    { value: "archived", label: "Archived" },
   ],
   creator_roles: [
     { value: "author", label: "Author" },
@@ -372,12 +382,18 @@ export type Resource = {
   vendor_url?: string
   file_format?: EbookFileFormat | ""
   file_format_label?: string
+  place_of_publication?: string
+  series_name?: string
+  series_volume?: string
   e_isbn?: string
   doi?: string
   oclc_number?: string
   edition_statement?: string
   lcsh_headings?: string[]
   mesh_headings?: string[]
+  tags?: string[]
+  target_audience?: string
+  reading_level?: string
   ddc_classification?: string
   lc_call_number?: string
   summary?: string
@@ -400,6 +416,10 @@ export type Resource = {
   wcag_level?: WcagLevel | ""
   wcag_level_label?: string
   cover_image_reference?: string
+  accession_number?: string
+  collection?: string
+  acquisition_source?: string
+  acquisition_cost?: string | number | null
   file_name?: string
   file_mime?: string
   file_size?: number | null
@@ -459,12 +479,18 @@ export type ResourceInput = {
   acquisition_model?: AcquisitionModel
   vendor_url?: string
   file_format?: EbookFileFormat
+  place_of_publication?: string
+  series_name?: string
+  series_volume?: string
   e_isbn?: string
   doi?: string
   oclc_number?: string
   edition_statement?: string
   lcsh_headings?: string[]
   mesh_headings?: string[]
+  tags?: string[]
+  target_audience?: string
+  reading_level?: string
   ddc_classification?: string
   lc_call_number?: string
   summary?: string
@@ -486,6 +512,10 @@ export type ResourceInput = {
   tagged_pdf?: boolean | null
   wcag_level?: WcagLevel
   cover_image_reference?: string
+  accession_number?: string
+  collection?: string
+  acquisition_source?: string
+  acquisition_cost?: string | null
 }
 
 export type EbookCreatorDraft = {
@@ -625,6 +655,30 @@ export function publishResource(id: number): Promise<Resource> {
     `/api/v1/catalogue/resources/${id}/publish/`,
     undefined,
     "The resource could not be published."
+  )
+}
+
+export function submitReviewResource(id: number): Promise<Resource> {
+  return sendJson(
+    `/api/v1/catalogue/resources/${id}/submit-review/`,
+    undefined,
+    "The resource could not be submitted for review."
+  )
+}
+
+export function archiveResource(id: number): Promise<Resource> {
+  return sendJson(
+    `/api/v1/catalogue/resources/${id}/archive/`,
+    undefined,
+    "The resource could not be archived."
+  )
+}
+
+export function restoreResource(id: number): Promise<Resource> {
+  return sendJson(
+    `/api/v1/catalogue/resources/${id}/restore/`,
+    undefined,
+    "The resource could not be restored."
   )
 }
 

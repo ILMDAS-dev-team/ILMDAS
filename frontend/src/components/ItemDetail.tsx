@@ -97,6 +97,16 @@ export function ItemDetail({ id }: { id: number }) {
   const ebookRows: [string, ReactNode][] = []
   const addRow = (label: string, value: ReactNode) => ebookRows.push([label, value])
   if (item.publisher) addRow(t("catalogue.detail.publisher"), item.publisher)
+  if (item.place_of_publication) {
+    addRow(t("catalogue.detail.placeOfPublication"), item.place_of_publication)
+  }
+  if (item.series_name) addRow(t("catalogue.detail.seriesName"), item.series_name)
+  if (item.series_volume) addRow(t("catalogue.detail.seriesVolume"), item.series_volume)
+  if (item.target_audience) addRow(t("catalogue.detail.targetAudience"), item.target_audience)
+  if (item.reading_level) addRow(t("catalogue.detail.readingLevel"), item.reading_level)
+  if (item.tags && item.tags.length > 0) {
+    addRow(t("catalogue.detail.tags"), item.tags.join(", "))
+  }
   if (item.acquisition_model) {
     addRow(
       t("catalogue.detail.acquisitionModel"),

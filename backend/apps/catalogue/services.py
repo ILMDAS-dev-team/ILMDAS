@@ -6,6 +6,7 @@ E-books are the current focus; catalogue fields will be customised later.
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal, InvalidOperation
 from typing import Any, NoReturn
 
 from django.core.files.uploadedfile import UploadedFile
@@ -54,12 +55,18 @@ EDITABLE_FIELDS = (
     "acquisition_model",
     "vendor_url",
     "file_format",
+    "place_of_publication",
+    "series_name",
+    "series_volume",
     "e_isbn",
     "doi",
     "oclc_number",
     "edition_statement",
     "lcsh_headings",
     "mesh_headings",
+    "tags",
+    "target_audience",
+    "reading_level",
     "ddc_classification",
     "lc_call_number",
     "summary",
@@ -81,6 +88,10 @@ EDITABLE_FIELDS = (
     "tagged_pdf",
     "wcag_level",
     "cover_image_reference",
+    "accession_number",
+    "collection",
+    "acquisition_source",
+    "acquisition_cost",
 )
 
 SCOPE_TO_LEVEL = {
@@ -263,6 +274,48 @@ def _normalise_headings(value: Any, field: str) -> list[str]:
     else:
         _field_error(field, "Enter a list of headings.")
     return [item for item in items if item]
+
+
+def _normalise_tags(value: Any) -> list[str]:
+    """Free-text tags: plain words, kept separate from controlled headings."""
+    if value in (None, ""):
+        return []
+    if isinstance(value, str):
+        items = [part.strip() for part in value.replace("\n", ",").split(",")]
+    elif isinstance(value, list):
+        if not all(isinstance(item, str) for item in value):
+            _field_error("tags", "Enter a list of tags.")
+        items = [item.strip() for item in value]
+    else:
+        _field_error("tags", "Enter a list of tags.")
+    cleaned: list[str] = []
+    for item in items:
+        if item and item not in cleaned:
+            cleaned.append(item)
+    return cleaned
+
+
+def _validate_optional_extended(payload: dict[str, Any]) -> None:
+    """Validate optional fields shared by every resource type."""
+    if "tags" in payload:
+        payload["tags"] = _normalise_tags(payload["tags"])
+    if "acquisition_cost" in payload:
+        value = payload["acquisition_cost"]
+        if value in (None, ""):
+            payload["acquisition_cost"] = None
+        else:
+            if isinstance(value, bool):
+                _field_error("acquisition_cost", "Enter a valid cost, for example 1250.00.")
+            try:
+                cost = Decimal(str(value))
+            except (InvalidOperation, ValueError):
+                _field_error("acquisition_cost", "Enter a valid cost, for example 1250.00.")
+            if not cost.is_finite() or cost < 0:
+                _field_error("acquisition_cost", "Enter a non-negative cost.")
+            exponent = cost.normalize().as_tuple().exponent
+            if isinstance(exponent, int) and exponent < -2:
+                _field_error("acquisition_cost", "Enter at most two decimal places.")
+            payload["acquisition_cost"] = cost
 
 
 def _normalise_file_format(value: Any) -> str:
@@ -661,6 +714,12 @@ def create_resource(data: dict[str, Any], *, actor: Any, request: Any = None) ->
             else Resource.AccessLevel.PUBLIC
         )
     # E-book metadata defaults and validation (first registration).
+    _validate_optional_extended(payload)
+    if not payload.get("ownership") and (
+        is_ebook
+        or (configured is not None and configured.is_digital and not configured.is_physical)
+    ):
+        payload["ownership"] = Resource.Ownership.LICENSED_DIGITAL
     _validate_ebook_payload(
         payload,
         resource_type=payload.get("resource_type", ""),
@@ -741,6 +800,7 @@ def update_resource(
     category_values = payload.pop("categories", None) if "categories" in payload else None
     materials = _pop_material_data(payload)
     materials = {key: _cleaned_material(key, value) for key, value in materials.items()}
+    _validate_optional_extended(payload)
 
     with transaction.atomic():
         locked = Resource.objects.select_for_update().get(pk=resource.pk)
@@ -839,14 +899,60 @@ def update_resource(
     return locked
 
 
+def submit_for_review(resource: Resource, *, actor: Any, request: Any = None) -> Resource:
+    """Move a draft into the review queue without publishing it."""
+    with transaction.atomic():
+        locked = Resource.objects.select_for_update().get(pk=resource.pk)
+        if locked.status == Resource.ResourceStatus.PENDING_REVIEW:
+            return locked
+        if locked.status == Resource.ResourceStatus.PUBLISHED:
+            _field_error("status", "This record is already published.")
+        if locked.status == Resource.ResourceStatus.ARCHIVED:
+            _field_error("status", "Restore an archived record before submitting it for review.")
+        locked.status = Resource.ResourceStatus.PENDING_REVIEW
+        locked.updated_by = actor
+        locked.save()
+    _audit("catalogue.resource.submitted_for_review", actor, locked, request)
+    return locked
+
+
+def archive_resource(resource: Resource, *, actor: Any, request: Any = None) -> Resource:
+    """Archive a record and remove it from the public catalogue and search index."""
+    with transaction.atomic():
+        locked = Resource.objects.select_for_update().get(pk=resource.pk)
+        if locked.status == Resource.ResourceStatus.ARCHIVED:
+            return locked
+        locked.status = Resource.ResourceStatus.ARCHIVED
+        locked.updated_by = actor
+        locked.save()
+    _audit("catalogue.resource.archived", actor, locked, request)
+    index_resource(locked, actor=actor, request=request)
+    return locked
+
+
+def restore_resource(resource: Resource, *, actor: Any, request: Any = None) -> Resource:
+    """Return an archived record to draft so staff can edit or republish it."""
+    with transaction.atomic():
+        locked = Resource.objects.select_for_update().get(pk=resource.pk)
+        if locked.status != Resource.ResourceStatus.ARCHIVED:
+            return locked
+        locked.status = Resource.ResourceStatus.DRAFT
+        locked.updated_by = actor
+        locked.save()
+    _audit("catalogue.resource.restored", actor, locked, request)
+    return locked
+
+
 def publish_resource(resource: Resource, *, actor: Any, request: Any = None) -> Resource:
-    """Publish a draft resource. Publishing is idempotent and keeps the identifier."""
+    """Publish a draft or pending-review resource. Idempotent, keeping the identifier."""
     from apps.archive.models import DigitalObject
 
     with transaction.atomic():
         locked = Resource.objects.select_for_update().get(pk=resource.pk)
         if locked.status == Resource.ResourceStatus.PUBLISHED:
             return locked
+        if locked.status == Resource.ResourceStatus.ARCHIVED:
+            _field_error("status", "Restore an archived record before publishing.")
         # Never expose an uploaded file that has not been positively scanned clean.
         # Resources without any stored file may still be published.
         unclean = (

@@ -192,6 +192,12 @@ export type CatalogueItemDetail = Omit<CatalogueItem, "access"> & {
   /** Approved public e-book metadata; optional for legacy records and older payloads. */
   subtitle?: string
   publisher?: string
+  place_of_publication?: string
+  series_name?: string
+  series_volume?: string
+  tags?: string[]
+  target_audience?: string
+  reading_level?: string
   acquisition_model?: PublicAcquisitionModel | ""
   access_scope?: PublicAccessScope | ""
   edition_statement?: string

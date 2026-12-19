@@ -125,6 +125,12 @@ test("an e-book detail shows its approved registration, optional and accessibili
 
   const row = (label: string) => screen.getByText(label).parentElement
   expect(screen.getByText("Finfinne University Press")).toBeInTheDocument()
+  expect(row("Place of publication")).toHaveTextContent("Finfinne")
+  expect(row("Series name")).toHaveTextContent("Oromo Studies")
+  expect(row("Series volume")).toHaveTextContent("4")
+  expect(row("Tags")).toHaveTextContent("Oromo history, Gadaa")
+  expect(row("Target audience")).toHaveTextContent("General readers")
+  expect(row("Reading level")).toHaveTextContent("Introductory")
   expect(row("Acquisition model")).toHaveTextContent("Open access")
   expect(row("Access scope")).toHaveTextContent("Public")
   expect(screen.getByText("2nd ed.")).toBeInTheDocument()

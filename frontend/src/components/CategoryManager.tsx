@@ -114,9 +114,7 @@ export function CategoryManager({
     const errors: FieldErrors = {}
     const name = draft.name.trim()
     const code =
-      editingId === null
-        ? uniqueCategoryCode(name, existingCodes)
-        : draft.code.trim().toLowerCase()
+      editingId === null ? uniqueCategoryCode(name, existingCodes) : draft.code.trim().toLowerCase()
     if (!name) errors.name = "Enter a category name."
     setFieldErrors(errors)
     if (Object.keys(errors).length > 0) return
@@ -169,7 +167,10 @@ export function CategoryManager({
   const parentChoices = categories.filter((item) => item.id !== editingId)
 
   return (
-    <section className="catalogue-info-card category-manager" aria-labelledby="category-manager-heading">
+    <section
+      className="catalogue-info-card category-manager"
+      aria-labelledby="category-manager-heading"
+    >
       <div className="category-manager-header">
         <div className="category-manager-title-wrap">
           <span className="category-manager-badge" aria-hidden="true">

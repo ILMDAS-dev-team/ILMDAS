@@ -226,6 +226,7 @@ class Resource(models.Model):
 
     class Ownership(models.TextChoices):
         LIBRARY = "library", "Library owned"
+        LICENSED_DIGITAL = "licensed_digital", "Licensed digital"
         EXTERNAL = "external", "External"
 
     class Category(models.TextChoices):
@@ -239,7 +240,9 @@ class Resource(models.Model):
 
     class ResourceStatus(models.TextChoices):
         DRAFT = "draft", "Draft"
+        PENDING_REVIEW = "pending_review", "Pending review"
         PUBLISHED = "published", "Published"
+        ARCHIVED = "archived", "Archived"
 
     class IndexStatus(models.TextChoices):
         """The last search-index attempt for an approved (published) resource."""
@@ -336,12 +339,19 @@ class Resource(models.Model):
     )
 
     # ---- Recommended/optional metadata, added when known ----
+    place_of_publication = models.CharField(max_length=255, blank=True, default="")
+    series_name = models.CharField(max_length=255, blank=True, default="")
+    series_volume = models.CharField(max_length=64, blank=True, default="")
     e_isbn = models.CharField(max_length=32, blank=True, default="")
     doi = models.CharField(max_length=255, blank=True, default="")
     oclc_number = models.CharField(max_length=64, blank=True, default="")
     edition_statement = models.CharField(max_length=255, blank=True, default="")
     lcsh_headings = models.JSONField(default=list, blank=True)
     mesh_headings = models.JSONField(default=list, blank=True)
+    # Free-text discovery tags are deliberately separate from controlled LCSH/MeSH.
+    tags = models.JSONField(default=list, blank=True)
+    target_audience = models.CharField(max_length=255, blank=True, default="")
+    reading_level = models.CharField(max_length=128, blank=True, default="")
     ddc_classification = models.CharField(max_length=64, blank=True, default="")
     lc_call_number = models.CharField(max_length=64, blank=True, default="")
     summary = models.TextField(blank=True, default="")
@@ -370,6 +380,28 @@ class Resource(models.Model):
     tagged_pdf = models.BooleanField(null=True, blank=True)
     wcag_level = models.CharField(max_length=8, choices=WcagLevel.choices, blank=True, default="")
     cover_image_reference = models.CharField(max_length=500, blank=True, default="")
+
+    # ---- Internal acquisition and control metadata (staff only, never public) ----
+    accession_number = models.CharField(max_length=128, blank=True, default="", db_index=True)
+    collection = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Collection or owning department, e.g. Oromia Studies collection.",
+    )
+    acquisition_source = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Vendor, donor, exchange partner or other source of the item.",
+    )
+    acquisition_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Cost paid in the library's reporting currency, when applicable.",
+    )
 
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

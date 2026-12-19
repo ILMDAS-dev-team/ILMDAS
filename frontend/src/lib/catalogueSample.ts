@@ -83,6 +83,12 @@ const ROWS: Row[] = [
     ebook: {
       subtitle: "Jalqaba Hanga Har'aa",
       publisher: "Finfinne University Press",
+      place_of_publication: "Finfinne",
+      series_name: "Oromo Studies",
+      series_volume: "4",
+      tags: ["Oromo history", "Gadaa"],
+      target_audience: "General readers",
+      reading_level: "Introductory",
       acquisition_model: "open_access",
       access_scope: "public",
       edition_statement: "2nd ed.",

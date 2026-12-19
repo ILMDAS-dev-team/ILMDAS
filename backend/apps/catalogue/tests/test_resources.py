@@ -363,6 +363,67 @@ def test_publishing_is_idempotent(api_client, librarian):
 
 
 @pytest.mark.django_db
+def test_review_archive_and_restore_status_workflow(api_client, librarian):
+    created = _create(api_client, librarian).data
+    resource_id = created["id"]
+    api_client.force_authenticate(librarian)
+
+    submitted = api_client.post(f"{RESOURCES_URL}{resource_id}/submit-review/")
+    assert submitted.status_code == 200, submitted.data
+    assert submitted.data["status"] == Resource.ResourceStatus.PENDING_REVIEW
+    assert submitted.data["status_label"] == "Pending review"
+    assert Resource.objects.get(pk=resource_id).status == Resource.ResourceStatus.PENDING_REVIEW
+
+    # Pending-review records stay out of the public catalogue.
+    public = api_client.get("/api/v1/catalogue/items/")
+    assert resource_id not in [row["id"] for row in public.data["results"]]
+
+    published = api_client.post(f"{RESOURCES_URL}{resource_id}/publish/")
+    assert published.status_code == 200, published.data
+    assert published.data["status"] == Resource.ResourceStatus.PUBLISHED
+
+    archived = api_client.post(f"{RESOURCES_URL}{resource_id}/archive/")
+    assert archived.status_code == 200, archived.data
+    assert archived.data["status"] == Resource.ResourceStatus.ARCHIVED
+    public = api_client.get("/api/v1/catalogue/items/")
+    assert resource_id not in [row["id"] for row in public.data["results"]]
+
+    refused_publish = api_client.post(f"{RESOURCES_URL}{resource_id}/publish/")
+    assert refused_publish.status_code == 400
+    assert "status" in refused_publish.data["errors"]
+    refused_review = api_client.post(f"{RESOURCES_URL}{resource_id}/submit-review/")
+    assert refused_review.status_code == 400
+
+    restored = api_client.post(f"{RESOURCES_URL}{resource_id}/restore/")
+    assert restored.status_code == 200, restored.data
+    assert restored.data["status"] == Resource.ResourceStatus.DRAFT
+
+    actions = _actions()
+    assert "catalogue.resource.submitted_for_review" in actions
+    assert "catalogue.resource.archived" in actions
+    assert "catalogue.resource.restored" in actions
+
+
+@pytest.mark.django_db
+def test_pending_review_and_archived_records_are_not_public(api_client):
+    pending = Resource.objects.create(
+        identifier="RES-PENDING-1",
+        title="Pending title",
+        resource_type=Resource.ResourceType.BOOK,
+        status=Resource.ResourceStatus.PENDING_REVIEW,
+    )
+    archived = Resource.objects.create(
+        identifier="RES-ARCHIVED-1",
+        title="Archived title",
+        resource_type=Resource.ResourceType.BOOK,
+        status=Resource.ResourceStatus.ARCHIVED,
+    )
+    assert pending.status != archived.status
+    listing = api_client.get("/api/v1/catalogue/items/")
+    assert listing.data["results"] == []
+
+
+@pytest.mark.django_db
 def test_editing_a_published_resource_keeps_it_published(api_client, librarian):
     created = _create(api_client, librarian).data
     api_client.force_authenticate(librarian)
@@ -398,8 +459,12 @@ def test_metadata_exposes_the_form_vocabulary(api_client, librarian):
     assert {"value": "public", "label": "Public"} in body["access_levels"]
     assert {"value": "om", "label": "Afaan Oromoo"} in body["languages"]
     assert {"value": "library", "label": "Library owned"} in body["ownerships"]
+    assert {"value": "licensed_digital", "label": "Licensed digital"} in body["ownerships"]
     assert {"value": "history", "label": "History"} in body["categories"]
     assert {"value": "draft", "label": "Draft"} in body["statuses"]
+    assert {"value": "pending_review", "label": "Pending review"} in body["statuses"]
+    assert {"value": "published", "label": "Published"} in body["statuses"]
+    assert {"value": "archived", "label": "Archived"} in body["statuses"]
 
 
 @pytest.mark.django_db

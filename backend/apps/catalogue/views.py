@@ -259,6 +259,23 @@ class ResourceViewSet(
         resource = services.publish_resource(self.get_object(), actor=request.user, request=request)
         return Response(self.get_serializer(resource).data)
 
+    @action(detail=True, methods=["post"], url_path="submit-review")
+    def submit_review(self, request, pk=None):
+        resource = services.submit_for_review(
+            self.get_object(), actor=request.user, request=request
+        )
+        return Response(self.get_serializer(resource).data)
+
+    @action(detail=True, methods=["post"], url_path="archive")
+    def archive(self, request, pk=None):
+        resource = services.archive_resource(self.get_object(), actor=request.user, request=request)
+        return Response(self.get_serializer(resource).data)
+
+    @action(detail=True, methods=["post"], url_path="restore")
+    def restore(self, request, pk=None):
+        resource = services.restore_resource(self.get_object(), actor=request.user, request=request)
+        return Response(self.get_serializer(resource).data)
+
     @action(detail=True, methods=["post"], url_path="reindex")
     def reindex(self, request, pk=None):
         """Retry the search-index write after a failed attempt.

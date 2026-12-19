@@ -10,6 +10,7 @@ import { gregorianToEthiopian } from "@/lib/ethiopianCalendar"
 import {
   ACCESS_LEVEL_FOR_SCOPE,
   ACCESS_SCOPE_FOR_LEVEL,
+  archiveResource,
   createPhysicalItem,
   createResource,
   DEFAULT_METADATA,
@@ -18,8 +19,11 @@ import {
   fetchResource,
   fetchResources,
   publishResource,
+  RESOURCE_STATUS_LABELS,
+  restoreResource,
   retryResourceIndex,
   resourceTypeOption,
+  submitReviewResource,
   updateResource,
   type AccessLevel,
   type AccessScope,
@@ -51,6 +55,16 @@ type Draft = {
   category: string
   access_level: AccessLevel
   description: string
+  place_of_publication: string
+  series_name: string
+  series_volume: string
+  tags: string
+  target_audience: string
+  reading_level: string
+  accession_number: string
+  collection: string
+  acquisition_source: string
+  acquisition_cost: string
   journal_issn: string
   journal_e_issn: string
   journal_publisher: string
@@ -92,6 +106,16 @@ const EMPTY_DRAFT: Draft = {
   category: "other",
   access_level: "public",
   description: "",
+  place_of_publication: "",
+  series_name: "",
+  series_volume: "",
+  tags: "",
+  target_audience: "",
+  reading_level: "",
+  accession_number: "",
+  collection: "",
+  acquisition_source: "",
+  acquisition_cost: "",
   journal_issn: "",
   journal_e_issn: "",
   journal_publisher: "",
@@ -207,6 +231,20 @@ function toDraft(resource: Resource): Draft {
     category: resource.category,
     access_level: resource.access_level,
     description: resource.description ?? "",
+    place_of_publication: resource.place_of_publication ?? "",
+    series_name: resource.series_name ?? "",
+    series_volume: resource.series_volume ?? "",
+    tags: headingLines(resource.tags),
+    target_audience: resource.target_audience ?? "",
+    reading_level: resource.reading_level ?? "",
+    accession_number: resource.accession_number ?? "",
+    collection: resource.collection ?? "",
+    acquisition_source: resource.acquisition_source ?? "",
+    acquisition_cost: numberDraft(
+      resource.acquisition_cost === null || resource.acquisition_cost === undefined
+        ? null
+        : Number(resource.acquisition_cost)
+    ),
     journal_issn: journal.issn ?? "",
     journal_e_issn: journal.e_issn ?? "",
     journal_publisher: journal.publisher ?? "",
@@ -286,6 +324,16 @@ function toInput(draft: Draft): ResourceInput {
     category: draft.category,
     access_level: draft.access_level,
     description: draft.description.trim(),
+    place_of_publication: draft.place_of_publication.trim(),
+    series_name: draft.series_name.trim(),
+    series_volume: draft.series_volume.trim(),
+    tags: linesToHeadings(draft.tags),
+    target_audience: draft.target_audience.trim(),
+    reading_level: draft.reading_level.trim(),
+    accession_number: draft.accession_number.trim(),
+    collection: draft.collection.trim(),
+    acquisition_source: draft.acquisition_source.trim(),
+    acquisition_cost: draft.acquisition_cost.trim() || null,
   }
   if (draft.resource_type === "ebook") {
     const ebook = draft.ebook
@@ -412,6 +460,10 @@ function draftErrors(
   if (draft.description.trim().length > DESCRIPTION_MAX) {
     errors.description = `Keep the description to ${DESCRIPTION_MAX} characters.`
   }
+  const cost = draft.acquisition_cost.trim()
+  if (cost && !/^\d+(\.\d{1,2})?$/.test(cost)) {
+    errors.acquisition_cost = "Enter a cost as a non-negative number, e.g. 1250.00."
+  }
   if (draft.resource_type === "ebook") {
     const ebook = draft.ebook
     const rows = ebook.creators
@@ -537,12 +589,14 @@ export function ResourceRegistry() {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [publishing, setPublishing] = useState(false)
+  const [workflowBusy, setWorkflowBusy] = useState<"submit" | "archive" | "restore" | null>(null)
   const [loadingResource, setLoadingResource] = useState<number | null>(null)
   const [showCategoryManager, setShowCategoryManager] = useState(false)
   const [success, setSuccess] = useState<{
     resource: Resource
     updated: boolean
     published?: boolean
+    notice?: string
   } | null>(null)
   const [pendingLeave, setPendingLeave] = useState<{ run: () => void } | null>(null)
 
@@ -647,6 +701,13 @@ export function ResourceRegistry() {
     setDraft((current) => {
       const nextLevel = option?.default_access_level ?? current.access_level
       const ebook: EbookDraft = { ...current.ebook }
+      const digitalOnline = Boolean(option?.is_digital && !option?.is_physical)
+      const nextOwnership =
+        digitalOnline &&
+        current.resource_type !== value &&
+        (!current.ownership || current.ownership === "library")
+          ? "licensed_digital"
+          : current.ownership
       if (value === "ebook") {
         ebook.access_scope = ACCESS_SCOPE_FOR_LEVEL[nextLevel] ?? ebook.access_scope
         if (ebook.creators.length === 0) {
@@ -671,6 +732,7 @@ export function ResourceRegistry() {
         ...current,
         creator,
         resource_type: value,
+        ownership: nextOwnership,
         access_level: nextLevel,
         digital_format: option?.is_digital ? (option.allowed_formats[0] ?? "") : "",
         ebook,
@@ -733,7 +795,7 @@ export function ResourceRegistry() {
     setCalendarLabelManual(
       Boolean(
         next.original_calendar_label &&
-          next.original_calendar_label !== gregorianToEthiopian(next.publication_date)
+        next.original_calendar_label !== gregorianToEthiopian(next.publication_date)
       )
     )
     setFieldErrors({})
@@ -844,6 +906,51 @@ export function ResourceRegistry() {
     await persist(false)
   }
 
+  async function onStatusAction(action: "submit" | "archive" | "restore") {
+    if (editingId === null) return
+    setWorkflowBusy(action)
+    setError(null)
+    try {
+      let targetId = editingId
+      if (dirty) {
+        const saved = await persist(false)
+        if (!saved) return
+        targetId = saved.id
+      }
+      const updated =
+        action === "submit"
+          ? await submitReviewResource(targetId)
+          : action === "archive"
+            ? await archiveResource(targetId)
+            : await restoreResource(targetId)
+      applyLoaded(updated)
+      setSuccess({
+        resource: updated,
+        updated: true,
+        notice:
+          action === "submit"
+            ? "Submitted for review."
+            : action === "archive"
+              ? "Archived and removed from public search."
+              : "Restored to draft.",
+      })
+      await load()
+    } catch (caught) {
+      setError(
+        errorMessage(
+          caught,
+          action === "submit"
+            ? "The resource could not be submitted for review."
+            : action === "archive"
+              ? "The resource could not be archived."
+              : "The resource could not be restored."
+        )
+      )
+    } finally {
+      setWorkflowBusy(null)
+    }
+  }
+
   async function onPublish() {
     if (editingId === null) return
     setPublishing(true)
@@ -895,7 +1002,11 @@ export function ResourceRegistry() {
     }
   }
 
-  const busy = saving || publishing || retryingIndex
+  const busy = saving || publishing || retryingIndex || workflowBusy !== null
+  const statusLabel =
+    editingId === null
+      ? "Draft (not saved)"
+      : (RESOURCE_STATUS_LABELS[editingStatus] ?? editingStatus)
   const formName = editingId === null ? "New resource" : "Edit resource"
   const currentStep =
     editingId === null ? "New resource" : `Edit ${draft.title.trim() || "resource"}`
@@ -940,15 +1051,27 @@ export function ResourceRegistry() {
           Fields marked <span className="catalogue-asterisk">*</span> are required. Your changes
           save as a draft until you publish.
         </p>
+        <p data-testid="form-record-status">
+          Record status:{" "}
+          <span
+            className={`catalogue-status catalogue-status-${
+              editingId === null ? "draft" : editingStatus
+            }`}
+          >
+            {statusLabel}
+          </span>
+        </p>
       </div>
 
       {success ? (
         <div className="catalogue-alert catalogue-alert-success" role="status">
           {success.published
             ? "Catalogue record published."
-            : success.updated
-              ? "Catalogue record updated."
-              : "Catalogue record created."}{" "}
+            : success.notice
+              ? success.notice
+              : success.updated
+                ? "Catalogue record updated."
+                : "Catalogue record created."}{" "}
           Identifier <strong>{success.resource.identifier}</strong>.
         </div>
       ) : null}
@@ -1189,7 +1312,7 @@ export function ResourceRegistry() {
               </div>
 
               <label className="catalogue-field" htmlFor="resource-description">
-                <span className="catalogue-label">Description</span>
+                <span className="catalogue-label">Description (short landing-page blurb)</span>
                 <textarea
                   id="resource-description"
                   className={inputClass("description")}
@@ -1204,7 +1327,8 @@ export function ResourceRegistry() {
                   }`}
                 />
                 <span id="resource-description-help" className="catalogue-help">
-                  Shown on the public record page. {draft.description.trim().length}/
+                  Short public blurb shown on the record page. The longer abstract indexed for
+                  search belongs in Summary (for e-books). {draft.description.trim().length}/
                   {DESCRIPTION_MAX} characters.
                 </span>
                 {fieldErrors.description ? (
@@ -1213,6 +1337,169 @@ export function ResourceRegistry() {
                   </span>
                 ) : null}
               </label>
+            </section>
+
+            <section className="catalogue-card" aria-labelledby="publication-details-heading">
+              <h2 id="publication-details-heading">Publication, series and audience</h2>
+              <p className="catalogue-help">
+                Optional bibliographic details. Approved values are shown on the public record.
+              </p>
+              <div className="catalogue-form-row">
+                <label className="catalogue-field" htmlFor="resource-place-of-publication">
+                  <span className="catalogue-label">Place of publication</span>
+                  <input
+                    id="resource-place-of-publication"
+                    className="catalogue-input"
+                    type="text"
+                    value={draft.place_of_publication}
+                    onChange={(event) => set("place_of_publication", event.target.value)}
+                    placeholder="e.g. Finfinne"
+                    disabled={busy}
+                  />
+                </label>
+                <label className="catalogue-field" htmlFor="resource-series-name">
+                  <span className="catalogue-label">Series name</span>
+                  <input
+                    id="resource-series-name"
+                    className="catalogue-input"
+                    type="text"
+                    value={draft.series_name}
+                    onChange={(event) => set("series_name", event.target.value)}
+                    placeholder="e.g. Oromia Studies"
+                    disabled={busy}
+                  />
+                </label>
+              </div>
+              <div className="catalogue-form-row">
+                <label className="catalogue-field" htmlFor="resource-series-volume">
+                  <span className="catalogue-label">Series volume</span>
+                  <input
+                    id="resource-series-volume"
+                    className="catalogue-input"
+                    type="text"
+                    value={draft.series_volume}
+                    onChange={(event) => set("series_volume", event.target.value)}
+                    placeholder="e.g. 3"
+                    disabled={busy}
+                  />
+                </label>
+                <label className="catalogue-field" htmlFor="resource-target-audience">
+                  <span className="catalogue-label">Target audience</span>
+                  <input
+                    id="resource-target-audience"
+                    className="catalogue-input"
+                    type="text"
+                    value={draft.target_audience}
+                    onChange={(event) => set("target_audience", event.target.value)}
+                    placeholder="e.g. Undergraduate students"
+                    disabled={busy}
+                  />
+                </label>
+              </div>
+              <div className="catalogue-form-row">
+                <label className="catalogue-field" htmlFor="resource-reading-level">
+                  <span className="catalogue-label">Reading level</span>
+                  <input
+                    id="resource-reading-level"
+                    className="catalogue-input"
+                    type="text"
+                    value={draft.reading_level}
+                    onChange={(event) => set("reading_level", event.target.value)}
+                    placeholder="e.g. Introductory or Grade 12"
+                    disabled={busy}
+                  />
+                </label>
+                <label className="catalogue-field" htmlFor="resource-tags">
+                  <span className="catalogue-label">Free-text tags</span>
+                  <textarea
+                    id="resource-tags"
+                    className="catalogue-input"
+                    rows={3}
+                    value={draft.tags}
+                    onChange={(event) => set("tags", event.target.value)}
+                    placeholder="One tag per line or comma separated"
+                    disabled={busy}
+                  />
+                  <span className="catalogue-help">
+                    Discovery keywords entered as plain text. These are separate from controlled
+                    LCSH and MeSH headings.
+                  </span>
+                </label>
+              </div>
+            </section>
+
+            <section className="catalogue-card" aria-labelledby="internal-control-heading">
+              <h2 id="internal-control-heading">Internal acquisition and collection</h2>
+              <p className="catalogue-help">
+                Staff-only control and budget information. Never shown in the public catalogue.
+              </p>
+              <div className="catalogue-form-row">
+                <label className="catalogue-field" htmlFor="resource-accession-number">
+                  <span className="catalogue-label">Internal accession number</span>
+                  <input
+                    id="resource-accession-number"
+                    className="catalogue-input"
+                    type="text"
+                    value={draft.accession_number}
+                    onChange={(event) => set("accession_number", event.target.value)}
+                    placeholder="e.g. ACC-2024-0187"
+                    disabled={busy}
+                  />
+                </label>
+                <label className="catalogue-field" htmlFor="resource-collection">
+                  <span className="catalogue-label">Collection / department</span>
+                  <input
+                    id="resource-collection"
+                    className="catalogue-input"
+                    type="text"
+                    value={draft.collection}
+                    onChange={(event) => set("collection", event.target.value)}
+                    placeholder="e.g. Oromia Studies collection"
+                    disabled={busy}
+                  />
+                </label>
+              </div>
+              <div className="catalogue-form-row">
+                <label className="catalogue-field" htmlFor="resource-acquisition-source">
+                  <span className="catalogue-label">Acquisition source</span>
+                  <input
+                    id="resource-acquisition-source"
+                    className="catalogue-input"
+                    type="text"
+                    value={draft.acquisition_source}
+                    onChange={(event) => set("acquisition_source", event.target.value)}
+                    placeholder="Vendor, donor or exchange partner"
+                    disabled={busy}
+                  />
+                </label>
+                <label className="catalogue-field" htmlFor="resource-acquisition-cost">
+                  <span className="catalogue-label">Acquisition cost</span>
+                  <input
+                    id="resource-acquisition-cost"
+                    className={inputClass("acquisition_cost")}
+                    type="text"
+                    inputMode="decimal"
+                    value={draft.acquisition_cost}
+                    onChange={(event) => set("acquisition_cost", event.target.value)}
+                    placeholder="e.g. 1250.00"
+                    disabled={busy}
+                    aria-invalid={fieldErrors.acquisition_cost ? true : undefined}
+                    aria-describedby={
+                      fieldErrors.acquisition_cost
+                        ? errorId("acquisition_cost")
+                        : "resource-acquisition-cost-help"
+                    }
+                  />
+                  <span id="resource-acquisition-cost-help" className="catalogue-help">
+                    Amount paid in the library&apos;s reporting currency, for budget reporting.
+                  </span>
+                  {fieldErrors.acquisition_cost ? (
+                    <span id={errorId("acquisition_cost")} className="catalogue-error" role="alert">
+                      ⚠ {fieldErrors.acquisition_cost}
+                    </span>
+                  ) : null}
+                </label>
+              </div>
             </section>
 
             {isEbook ? (
@@ -1338,7 +1625,8 @@ export function ResourceRegistry() {
                           disabled={busy}
                         />
                         <span className="catalogue-help">
-                          Delivered files carry an on-screen watermark.
+                          Delivered files carry an on-screen watermark. Stored on each uploaded
+                          digital object and enforced when the file is delivered.
                         </span>
                       </label>
                     </div>
@@ -1604,6 +1892,10 @@ export function ResourceRegistry() {
                       ⚠ {fieldErrors.ownership}
                     </span>
                   ) : null}
+                  <span className="catalogue-help">
+                    Licensed digital is the usual default for licensed or vendor-hosted e-books and
+                    online resources; Library owned is for items the library owns outright.
+                  </span>
                 </label>
 
                 <div className="catalogue-field">
@@ -1689,8 +1981,9 @@ export function ResourceRegistry() {
                   </span>
                 ) : null}
                 <span className="catalogue-help">
-                  Public resources appear in search for everyone. Staff only is visible to e-book
-                  staff.
+                  Access level is the catalogue tier: whether the record appears publicly and which
+                  reader group may open it. Public resources appear in search for everyone; Staff
+                  only is visible to e-book staff.
                 </span>
               </div>
 
@@ -1718,7 +2011,9 @@ export function ResourceRegistry() {
                     ))}
                   </select>
                   <span className="catalogue-help">
-                    Who may read this e-book. Access scope and access level stay in sync.
+                    Access scope is the e-book licence/permission setting controlling who may read
+                    the digital copy (for example public, registered members or on-campus only). It
+                    maps to the Access level above, and the two stay in sync when either changes.
                   </span>
                   {fieldErrors.access_scope ? (
                     <span id={errorId("access_scope")} className="catalogue-error" role="alert">
@@ -1753,13 +2048,7 @@ export function ResourceRegistry() {
             <dl className="catalogue-status-list">
               <div>
                 <dt>State</dt>
-                <dd>
-                  {editingId === null
-                    ? "Draft, not saved"
-                    : editingStatus === "published"
-                      ? "Published"
-                      : "Draft"}
-                </dd>
+                <dd>{statusLabel}</dd>
               </div>
               <div>
                 <dt>Created by</dt>
@@ -1787,7 +2076,8 @@ export function ResourceRegistry() {
                 </dd>
               </div>
             </dl>
-            {editingId !== null && editingStatus === "draft" ? (
+            {editingId !== null &&
+            (editingStatus === "draft" || editingStatus === "pending_review") ? (
               <button
                 type="button"
                 className="catalogue-btn catalogue-btn-primary catalogue-publish-btn"
@@ -1795,6 +2085,36 @@ export function ResourceRegistry() {
                 disabled={busy}
               >
                 {publishing ? "Publishing…" : "Publish record"}
+              </button>
+            ) : null}
+            {editingId !== null && editingStatus === "draft" ? (
+              <button
+                type="button"
+                className="catalogue-btn catalogue-btn-outline catalogue-btn-small"
+                onClick={() => void onStatusAction("submit")}
+                disabled={busy}
+              >
+                {workflowBusy === "submit" ? "Submitting…" : "Submit for review"}
+              </button>
+            ) : null}
+            {editingId !== null && editingStatus !== "archived" ? (
+              <button
+                type="button"
+                className="catalogue-btn catalogue-btn-outline catalogue-btn-small"
+                onClick={() => void onStatusAction("archive")}
+                disabled={busy}
+              >
+                {workflowBusy === "archive" ? "Archiving…" : "Archive record"}
+              </button>
+            ) : null}
+            {editingId !== null && editingStatus === "archived" ? (
+              <button
+                type="button"
+                className="catalogue-btn catalogue-btn-outline catalogue-btn-small"
+                onClick={() => void onStatusAction("restore")}
+                disabled={busy}
+              >
+                {workflowBusy === "restore" ? "Restoring…" : "Restore to draft"}
               </button>
             ) : null}
           </section>
@@ -1830,7 +2150,7 @@ export function ResourceRegistry() {
         <div className="catalogue-list-header">
           <div>
             <h2 id="catalogue-list-heading">Catalogue resources</h2>
-            <p>Published and draft e-book records.</p>
+            <p>Draft, pending review, published and archived e-book records.</p>
           </div>
           <button
             type="button"
@@ -1872,7 +2192,9 @@ export function ResourceRegistry() {
                     <td>{resource.publication_date || "—"}</td>
                     <td>
                       <span className={`catalogue-status catalogue-status-${resource.status}`}>
-                        {resource.status_label || resource.status}
+                        {resource.status_label ||
+                          RESOURCE_STATUS_LABELS[resource.status] ||
+                          resource.status}
                       </span>
                     </td>
                     <td>

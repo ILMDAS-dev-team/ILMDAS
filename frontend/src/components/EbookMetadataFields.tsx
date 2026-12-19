@@ -220,6 +220,10 @@ export function EbookMetadataFields({
                       placeholder="e.g. AUTH-0001"
                       disabled={busy}
                     />
+                    <span className="catalogue-help">
+                      Use the authority identifier (e.g. AUTH-0001) or numeric record ID. Leave
+                      blank to link by exact name when one authority record matches.
+                    </span>
                     {creator.authority_record_name ? (
                       <span className="catalogue-help">
                         Linked authority: {creator.authority_record_name}
@@ -516,8 +520,12 @@ export function EbookMetadataFields({
 
       <section className="catalogue-card" aria-labelledby="ebook-summary-heading">
         <h2 id="ebook-summary-heading">Summary and contents</h2>
+        <p className="catalogue-help">
+          The summary is the longer abstract used in search and indexing. Use Description in Basic
+          details for the short blurb shown on the public record page.
+        </p>
         <label className="catalogue-field" htmlFor="ebook-summary">
-          <span className="catalogue-label">Summary</span>
+          <span className="catalogue-label">Summary (abstract for indexing)</span>
           <textarea
             id="ebook-summary"
             className="catalogue-input"
@@ -526,6 +534,9 @@ export function EbookMetadataFields({
             onChange={(event) => onChange("summary", event.target.value)}
             disabled={busy}
           />
+          <span className="catalogue-help">
+            Indexed for catalogue search. It does not replace the short public Description.
+          </span>
         </label>
         <label className="catalogue-field" htmlFor="ebook-table-of-contents">
           <span className="catalogue-label">Table of contents</span>

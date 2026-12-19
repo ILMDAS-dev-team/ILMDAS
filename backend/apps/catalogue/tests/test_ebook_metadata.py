@@ -312,6 +312,126 @@ def test_optional_ebook_metadata_can_be_saved_and_edited(api_client):
 
 
 @pytest.mark.django_db
+def test_extended_bibliographic_and_internal_metadata_roundtrip(api_client):
+    _librarian(api_client)
+    payload = _payload(
+        place_of_publication="Finfinne",
+        series_name="Oromia Studies",
+        series_volume="4",
+        tags="Oromo history, Gadaa, Oromo history",
+        target_audience="Undergraduate students",
+        reading_level="Introductory",
+        accession_number="ACC-2024-0187",
+        collection="Oromia Studies collection",
+        acquisition_source="IQQO Press (vendor)",
+        acquisition_cost="1250.50",
+    )
+    created = api_client.post(RESOURCES, payload, format="json")
+    assert created.status_code == 201, created.data
+    data = created.data
+    assert data["place_of_publication"] == "Finfinne"
+    assert data["series_name"] == "Oromia Studies"
+    assert data["series_volume"] == "4"
+    assert data["tags"] == ["Oromo history", "Gadaa"]
+    assert data["target_audience"] == "Undergraduate students"
+    assert data["reading_level"] == "Introductory"
+    assert data["accession_number"] == "ACC-2024-0187"
+    assert data["collection"] == "Oromia Studies collection"
+    assert data["acquisition_source"] == "IQQO Press (vendor)"
+    assert Decimal(str(data["acquisition_cost"])) == Decimal("1250.50")
+
+    updated = api_client.patch(
+        f"{RESOURCES}{data['id']}/",
+        {"tags": ["Gadaa", "History"], "acquisition_cost": ""},
+        format="json",
+    )
+    assert updated.status_code == 200, updated.data
+    assert updated.data["tags"] == ["Gadaa", "History"]
+    assert updated.data["acquisition_cost"] is None
+
+    for bad_cost in ("-1", "12.345", "not-a-number", True):
+        refused = api_client.patch(
+            f"{RESOURCES}{data['id']}/", {"acquisition_cost": bad_cost}, format="json"
+        )
+        assert refused.status_code == 400, bad_cost
+        assert "acquisition_cost" in refused.data["errors"]
+
+
+@pytest.mark.django_db
+def test_ownership_defaults_to_licensed_digital_for_ebooks(api_client):
+    _librarian(api_client)
+    payload = _payload()
+    payload.pop("ownership")
+    ebook = api_client.post(RESOURCES, payload, format="json")
+    assert ebook.status_code == 201, ebook.data
+    assert ebook.data["ownership"] == Resource.Ownership.LICENSED_DIGITAL
+    assert ebook.data["ownership_label"] == "Licensed digital"
+
+    book_payload = _payload(
+        resource_type=Resource.ResourceType.BOOK,
+        title="A printed book",
+        vendor_url="",
+        file_format="",
+        access_scope="",
+        acquisition_model="",
+        publisher="",
+        publication_year=None,
+        publication_date="",
+        language="",
+        creator="",
+    )
+    book_payload.pop("ownership")
+    book_payload.pop("carrier", None)
+    book_payload["title"] = "A printed book"
+    printed = api_client.post(RESOURCES, book_payload, format="json")
+    assert printed.status_code == 201, printed.data
+    assert printed.data["ownership"] == Resource.Ownership.LIBRARY
+
+
+@pytest.mark.django_db
+def test_text_public_detail_exposes_approved_extended_fields_only(api_client):
+    _librarian(api_client)
+    created = api_client.post(
+        RESOURCES,
+        _payload(
+            place_of_publication="Finfinne",
+            series_name="Oromia Studies",
+            series_volume="4",
+            tags=["Oromo history", "Gadaa"],
+            target_audience="General readers",
+            reading_level="Introductory",
+            accession_number="ACC-2024-0187",
+            collection="Oromia Studies collection",
+            acquisition_source="IQQO Press (vendor)",
+            acquisition_cost="1250.50",
+        ),
+        format="json",
+    )
+    assert created.status_code == 201, created.data
+    published = api_client.post(f"{RESOURCES}{created.data['id']}/publish/")
+    assert published.status_code == 200, published.data
+
+    detail = api_client.get(f"{ITEMS}{created.data['id']}/")
+    assert detail.status_code == 200, detail.data
+    assert detail.data["place_of_publication"] == "Finfinne"
+    assert detail.data["series_name"] == "Oromia Studies"
+    assert detail.data["series_volume"] == "4"
+    assert detail.data["tags"] == ["Oromo history", "Gadaa"]
+    assert detail.data["target_audience"] == "General readers"
+    assert detail.data["reading_level"] == "Introductory"
+    for private in (
+        "accession_number",
+        "collection",
+        "acquisition_source",
+        "acquisition_cost",
+        "vendor_url",
+        "vendor_contract_id",
+        "storage_object_key",
+    ):
+        assert private not in detail.data, private
+
+
+@pytest.mark.django_db
 def test_invalid_optional_metadata_is_rejected(api_client):
     _librarian(api_client)
     created = api_client.post(RESOURCES, _payload(), format="json")
@@ -645,6 +765,12 @@ def test_index_document_contains_only_approved_public_ebook_fields():
         title="Indexed e-book",
         subtitle="A subtitle",
         publisher="IQQO Press",
+        place_of_publication="Finfinne",
+        series_name="Oromia Studies",
+        series_volume="4",
+        tags=["Oromo history", "Gadaa"],
+        target_audience="General readers",
+        reading_level="Introductory",
         publication_year=2024,
         edition_statement="2nd ed.",
         e_isbn="978-1",
@@ -664,12 +790,22 @@ def test_index_document_contains_only_approved_public_ebook_fields():
         concurrent_user_limit=2,
         copy_quota=3,
         cover_image_reference="private/cover.jpg",
+        accession_number="ACC-SECRET",
+        collection="Private collection",
+        acquisition_source="Private vendor",
+        acquisition_cost=Decimal("99.00"),
     )
     document = resource_document(resource)
     for key in (
         "title",
         "subtitle",
         "publisher",
+        "place_of_publication",
+        "series_name",
+        "series_volume",
+        "tags",
+        "target_audience",
+        "reading_level",
         "publication_year",
         "edition_statement",
         "e_isbn",
@@ -692,6 +828,10 @@ def test_index_document_contains_only_approved_public_ebook_fields():
         "concurrent_user_limit",
         "copy_quota",
         "cover_image_reference",
+        "accession_number",
+        "collection",
+        "acquisition_source",
+        "acquisition_cost",
         "storage_object_key",
         "file_sha256",
         "created_by",

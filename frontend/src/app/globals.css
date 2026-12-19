@@ -2635,6 +2635,16 @@ textarea:focus-visible {
   color: #065f46;
 }
 
+.catalogue-status-pending_review {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.catalogue-status-archived {
+  background: #f1f5f9;
+  color: #475569;
+}
+
 .catalogue-index {
   display: inline-flex;
   align-items: center;

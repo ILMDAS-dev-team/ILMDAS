@@ -127,6 +127,9 @@ class ResourceSerializer(serializers.ModelSerializer):
     category = serializers.CharField(required=False, allow_blank=True, max_length=64)
     # The service layer normalises aliases such as "PDF/A" to a stored code.
     file_format = serializers.CharField(required=False, allow_blank=True, max_length=32)
+    acquisition_cost = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, allow_null=True
+    )
     category_label = serializers.SerializerMethodField()
     access_level_label = serializers.CharField(source="get_access_level_display", read_only=True)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
@@ -197,12 +200,18 @@ class ResourceSerializer(serializers.ModelSerializer):
             "vendor_url",
             "file_format",
             "file_format_label",
+            "place_of_publication",
+            "series_name",
+            "series_volume",
             "e_isbn",
             "doi",
             "oclc_number",
             "edition_statement",
             "lcsh_headings",
             "mesh_headings",
+            "tags",
+            "target_audience",
+            "reading_level",
             "ddc_classification",
             "lc_call_number",
             "summary",
@@ -225,6 +234,10 @@ class ResourceSerializer(serializers.ModelSerializer):
             "wcag_level",
             "wcag_level_label",
             "cover_image_reference",
+            "accession_number",
+            "collection",
+            "acquisition_source",
+            "acquisition_cost",
             "file_name",
             "file_mime",
             "file_size",
@@ -303,8 +316,8 @@ class ResourceSerializer(serializers.ModelSerializer):
     def to_internal_value(self, data):
         """Keep the fields the service layer validates (creators, categories, materials)."""
         raw = data.dict() if hasattr(data, "dict") else dict(data)
-        # Empty optional date inputs mean "not set".
-        for key in ("embargo_start_date", "subscription_expiry_date"):
+        # Empty optional inputs mean "not set".
+        for key in ("embargo_start_date", "subscription_expiry_date", "acquisition_cost"):
             if raw.get(key) == "":
                 raw[key] = None
         extra = {}
@@ -608,6 +621,12 @@ class PublicItemDetailSerializer(PublicItemSerializer):
             "description",
             "subtitle",
             "publisher",
+            "place_of_publication",
+            "series_name",
+            "series_volume",
+            "tags",
+            "target_audience",
+            "reading_level",
             "acquisition_model",
             "access_scope",
             "edition_statement",

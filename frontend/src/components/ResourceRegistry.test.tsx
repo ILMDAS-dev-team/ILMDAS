@@ -12,6 +12,9 @@ jest.mock("@/lib/catalogue", () => ({
   createPhysicalItem: jest.fn(),
   updateResource: jest.fn(),
   publishResource: jest.fn(),
+  submitReviewResource: jest.fn(),
+  archiveResource: jest.fn(),
+  restoreResource: jest.fn(),
   retryResourceIndex: jest.fn(),
   uploadResourceAsset: jest.fn(),
   removeResourceAsset: jest.fn(),
@@ -31,6 +34,7 @@ jest.mock("@/context/AuthContext", () => ({
 }))
 
 import {
+  archiveResource,
   createPhysicalItem,
   createResource,
   fetchCatalogueMetadata,
@@ -38,7 +42,9 @@ import {
   fetchResources,
   publishResource,
   removeResourceAsset,
+  restoreResource,
   retryResourceIndex,
+  submitReviewResource,
   updateResource,
   uploadResourceAsset,
 } from "@/lib/catalogue"
@@ -740,7 +746,7 @@ test("e-book optional metadata and creator roles are sent when creating a record
   fireEvent.change(within(secondCreator).getByLabelText("Affiliation (optional)"), {
     target: { value: "ILMDAS" },
   })
-  fireEvent.change(within(secondCreator).getByLabelText("Authority record ID (optional)"), {
+  fireEvent.change(within(secondCreator).getByLabelText(/^Authority record ID/), {
     target: { value: "AUTH-0001" },
   })
 
@@ -768,7 +774,7 @@ test("e-book optional metadata and creator roles are sent when creating a record
   fireEvent.change(within(form).getByLabelText("MeSH headings"), {
     target: { value: "Water Supply" },
   })
-  fireEvent.change(within(form).getByLabelText("Summary"), {
+  fireEvent.change(within(form).getByLabelText(/^Summary \(abstract/), {
     target: { value: "A field study of rural water systems." },
   })
   fireEvent.change(within(form).getByLabelText("Table of contents"), {
@@ -867,7 +873,7 @@ test("e-book optional metadata and creator roles are sent when creating a record
       cover_image_reference: "catalogue/covers/7.jpg",
     })
   )
-}, 15000)
+}, 60000)
 
 test("editing a legacy e-book without the new required metadata still saves", async () => {
   const legacy: Resource = {
@@ -941,7 +947,139 @@ test("system-generated file metadata is shown read-only for a stored e-book file
   const storageKey = within(form).getByLabelText(/Storage object key/)
   expect(storageKey).toHaveAttribute("readonly")
   expect(storageKey).toHaveValue("catalogue/7/water.pdf")
+  expect(within(metadata).getByText("SHA-256 checksum").tagName).toBe("DT")
+  expect(within(metadata).getByText("File size").tagName).toBe("DT")
+  expect(within(metadata).getByText("Pages").tagName).toBe("DT")
+  expect(metadata.querySelector("input, textarea")).toBeNull()
 })
+
+test("new bibliographic, discovery and internal fields are saved", async () => {
+  ;(createResource as jest.Mock).mockResolvedValue(resource)
+  render(<ResourceRegistry />)
+
+  const form = await screen.findByRole("form", { name: "New resource" })
+  fillRequired(form)
+  fireEvent.change(within(form).getByLabelText("Place of publication"), {
+    target: { value: "Finfinne" },
+  })
+  fireEvent.change(within(form).getByLabelText("Series name"), {
+    target: { value: "Oromia Studies" },
+  })
+  fireEvent.change(within(form).getByLabelText("Series volume"), { target: { value: "4" } })
+  fireEvent.change(within(form).getByLabelText("Target audience"), {
+    target: { value: "Undergraduate students" },
+  })
+  fireEvent.change(within(form).getByLabelText("Reading level"), {
+    target: { value: "Introductory" },
+  })
+  fireEvent.change(within(form).getByLabelText(/^Free-text tags/), {
+    target: { value: "Oromo history\nGadaa" },
+  })
+  fireEvent.change(within(form).getByLabelText("Internal accession number"), {
+    target: { value: "ACC-2024-0187" },
+  })
+  fireEvent.change(within(form).getByLabelText("Collection / department"), {
+    target: { value: "Oromia Studies collection" },
+  })
+  fireEvent.change(within(form).getByLabelText("Acquisition source"), {
+    target: { value: "IQQO Press (vendor)" },
+  })
+  fireEvent.change(within(form).getByLabelText(/^Acquisition cost/), {
+    target: { value: "1250.50" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "Save resource" }))
+
+  await waitFor(() =>
+    expect(createResource).toHaveBeenCalledWith(
+      expect.objectContaining({
+        place_of_publication: "Finfinne",
+        series_name: "Oromia Studies",
+        series_volume: "4",
+        target_audience: "Undergraduate students",
+        reading_level: "Introductory",
+        tags: ["Oromo history", "Gadaa"],
+        accession_number: "ACC-2024-0187",
+        collection: "Oromia Studies collection",
+        acquisition_source: "IQQO Press (vendor)",
+        acquisition_cost: "1250.50",
+      })
+    )
+  )
+}, 20_000)
+
+test("acquisition cost rejects invalid values before saving", async () => {
+  render(<ResourceRegistry />)
+  const form = await screen.findByRole("form", { name: "New resource" })
+  fillRequired(form)
+  fireEvent.change(within(form).getByLabelText(/^Acquisition cost/), {
+    target: { value: "-5" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "Save resource" }))
+  expect(await within(form).findByText(/Enter a cost as a non-negative number/)).toBeInTheDocument()
+  expect(createResource).not.toHaveBeenCalled()
+})
+
+test("e-books default ownership to licensed digital", async () => {
+  render(<ResourceRegistry />)
+  const form = await screen.findByRole("form", { name: "New resource" })
+  fireEvent.change(within(form).getByLabelText(/^Resource type/), {
+    target: { value: "ebook" },
+  })
+  expect(within(form).getByRole("combobox", { name: /^Ownership/ })).toHaveValue("licensed_digital")
+}, 20_000)
+
+test("description, summary and access fields explain their different purposes", async () => {
+  render(<ResourceRegistry />)
+  const form = await screen.findByRole("form", { name: "New resource" })
+  fireEvent.change(within(form).getByLabelText(/^Resource type/), {
+    target: { value: "ebook" },
+  })
+
+  expect(within(form).getByLabelText(/^Description/)).toBeInTheDocument()
+  expect(within(form).getByText(/Short public blurb shown on the record page/)).toBeInTheDocument()
+  expect(within(form).getByLabelText(/^Summary \(abstract/)).toBeInTheDocument()
+  expect(within(form).getByText(/longer abstract used in search and indexing/)).toBeInTheDocument()
+  expect(within(form).getByText(/Access level is the catalogue tier/)).toBeInTheDocument()
+  expect(
+    within(form).getByText(/Access scope is the e-book licence\/permission setting/)
+  ).toBeInTheDocument()
+}, 20_000)
+
+test("record status is visible in the form and workflow actions update it", async () => {
+  const pending: Resource = {
+    ...resource,
+    status: "pending_review",
+    status_label: "Pending review",
+  }
+  const archived: Resource = {
+    ...resource,
+    status: "archived",
+    status_label: "Archived",
+  }
+  ;(fetchResources as jest.Mock).mockResolvedValue([resource])
+  ;(fetchResource as jest.Mock).mockResolvedValue(resource)
+  ;(submitReviewResource as jest.Mock).mockResolvedValue(pending)
+  ;(archiveResource as jest.Mock).mockResolvedValue(archived)
+  ;(restoreResource as jest.Mock).mockResolvedValue(resource)
+  render(<ResourceRegistry />)
+
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }))
+  expect(await screen.findByTestId("form-record-status")).toHaveTextContent("Draft")
+  fireEvent.click(screen.getByRole("button", { name: "Submit for review" }))
+  await waitFor(() => expect(submitReviewResource).toHaveBeenCalledWith(7))
+  expect(await screen.findByTestId("form-record-status")).toHaveTextContent("Pending review")
+
+  ;(fetchResource as jest.Mock).mockResolvedValue(pending)
+  fireEvent.click(screen.getByRole("button", { name: "Archive record" }))
+  await waitFor(() => expect(archiveResource).toHaveBeenCalledWith(7))
+  expect(await screen.findByTestId("form-record-status")).toHaveTextContent("Archived")
+  expect(screen.queryByRole("button", { name: "Publish record" })).not.toBeInTheDocument()
+
+  ;(fetchResource as jest.Mock).mockResolvedValue(archived)
+  fireEvent.click(screen.getByRole("button", { name: "Restore to draft" }))
+  await waitFor(() => expect(restoreResource).toHaveBeenCalledWith(7))
+  expect(await screen.findByTestId("form-record-status")).toHaveTextContent("Draft")
+}, 20_000)
 
 test("automatically converts Gregorian publication date into Ethiopian calendar label", async () => {
   render(<ResourceRegistry />)

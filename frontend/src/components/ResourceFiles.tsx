@@ -453,9 +453,7 @@ export function ResourceFiles({
                     max={100}
                     aria-label="Upload progress"
                   />
-                  <span className="resource-files-progress-pct">
-                    {Math.round(progress * 100)}%
-                  </span>
+                  <span className="resource-files-progress-pct">{Math.round(progress * 100)}%</span>
                 </div>
               ) : null}
               <p className="catalogue-help">
