@@ -64,7 +64,27 @@ class ServiceUnavailable(APIException):
     default_code = "unavailable"
 
 
+class BusinessRuleError(APIException):
+    """A domain rule refused the request. The top-level ``code`` is specific."""
+
+    status_code = 400
+    default_detail = "The request conflicts with a business rule."
+    default_code = "business_rule"
+
+
+class ScanRequiredError(BusinessRuleError):
+    default_detail = "Every file must have a clean malware scan before publishing."
+    default_code = "scan_not_clean"
+
+
+class DigitalOnlyLoanError(BusinessRuleError):
+    default_detail = "This digital-only resource cannot be borrowed as a physical item."
+    default_code = "digital_only_not_loanable"
+
+
 def classify(exc: Exception) -> tuple[str, int, object | None]:
+    if isinstance(exc, BusinessRuleError):
+        return exc.default_code, exc.status_code, [str(exc.detail)]
     if isinstance(exc, ValidationError):
         return "validation_error", 400, exc.detail
     if isinstance(exc, DjangoValidationError):
@@ -105,7 +125,9 @@ def api_exception_handler(exc: Exception, context: dict) -> Response:
     body: dict = {
         "code": code,
         "message": (
-            SAFE_MESSAGE["invalid_credentials"]
+            str(exc.detail)
+            if isinstance(exc, BusinessRuleError)
+            else SAFE_MESSAGE["invalid_credentials"]
             if isinstance(exc, InvalidCredentials)
             else SAFE_MESSAGE.get(code, SAFE_MESSAGE["unavailable"])
         ),

@@ -8,7 +8,9 @@ memory. A failed upload keeps the object, with the reason, so staff can retry.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
+import zipfile
 from typing import Any, BinaryIO, cast
 
 from django.conf import settings
@@ -21,6 +23,8 @@ from apps.audit.models import AuditOutcome, record_audit_event
 from apps.catalogue.models import Resource
 from apps.core.content_type import detect_mime_type
 from apps.core.exceptions import ServiceUnavailable
+from apps.core.models import ObjectReference
+from apps.core.scanner import MalwareScanStatus, scan_object
 from apps.core.storage import ObjectStorage, ObjectStorageError
 
 from .models import DigitalObject
@@ -68,6 +72,7 @@ EDITABLE_FIELDS = (
     "role",
     "label",
     "sequence",
+    "format",
     "access_level",
     "watermark_required",
     "rights_statement",
@@ -185,6 +190,56 @@ def _duration_seconds(uploaded: UploadedFile) -> int | None:
         uploaded.seek(0)
 
 
+PDF_PAGE_PATTERN = re.compile(rb"/Type\s*/Page\b")
+
+
+def _extract_document_metadata(kind: str, uploaded: UploadedFile) -> tuple[int | None, bool | None]:
+    """Page count for PDFs and reflowable flag for EPUBs, when readable.
+
+    Reads the upload in chunks so a large document is not loaded into memory.
+    Never fails an upload: unknown or malformed files simply leave the system
+    fields empty.
+    """
+    try:
+        if kind == K.PDF:
+            uploaded.seek(0)
+            pages = 0
+            tail = b""
+            overlap = 1024
+            while True:
+                chunk = uploaded.read(1024 * 1024)
+                if not chunk:
+                    break
+                window = tail + chunk
+                offset = len(tail)
+                pages += sum(
+                    1 for match in PDF_PAGE_PATTERN.finditer(window) if match.end() > offset
+                )
+                tail = window[-overlap:]
+            return (pages or None), None
+        if kind == K.EPUB:
+            reflowable = True
+            uploaded.seek(0)
+            with zipfile.ZipFile(uploaded) as archive:
+                package = next(
+                    (name for name in archive.namelist() if name.lower().endswith(".opf")),
+                    None,
+                )
+                if package is not None:
+                    opf = archive.read(package).decode("utf-8", "ignore").lower()
+                    if "pre-paginated" in opf and (
+                        "fixed-layout" in opf or "rendition:layout" in opf
+                    ):
+                        reflowable = False
+            return None, reflowable
+        return None, None
+    except Exception:
+        # A malformed or unreadable file leaves the derived fields unknown.
+        return None, (True if kind == K.EPUB else None)
+    finally:
+        uploaded.seek(0)
+
+
 def upload_file(
     obj: DigitalObject,
     uploaded: UploadedFile,
@@ -223,8 +278,17 @@ def upload_file(
         raise refuse(f"Upload a {KIND_FORMATS[obj.kind]} file.")
     mime, extension = served
 
+    # The ClamAV scan runs before anything is stored. Only a clean scan unlocks
+    # publishing; an unavailable engine leaves the object pending and non-clean.
+    uploaded.seek(0)
+    scan_result = scan_object(uploaded, getattr(uploaded, "name", "") or "")
+    uploaded.seek(0)
+    if scan_result["status"] == MalwareScanStatus.INFECTED:
+        raise refuse(f"Malware detected: {scan_result['detail']}")
+
     # Read before storing: boto3 closes the file once it is uploaded.
     duration = _duration_seconds(uploaded) if obj.kind in (K.AUDIO, K.VIDEO) else None
+    pages, reflowable = _extract_document_metadata(obj.kind, uploaded)
     uploaded.seek(0)
 
     storage = storage or ObjectStorage()
@@ -253,10 +317,25 @@ def upload_file(
         locked.sha256 = stored.checksum_sha256
         locked.uploaded_at = now
         locked.duration_seconds = duration
+        locked.pages = pages
+        locked.reflowable = reflowable
         locked.status = DigitalObject.Status.COMPLETE
         locked.failure_reason = ""
+        locked.format = locked.format or extension or obj.kind
+        locked.scan_status = scan_result["status"]
+        locked.scan_detail = str(scan_result.get("detail", ""))[:255]
         locked.fixity_checked_at = now
         locked.fixity_ok = True
+        reference_record, _ = ObjectReference.objects.update_or_create(
+            object_key=key,
+            defaults={
+                "reference": f"s3://{getattr(settings, 'S3_BUCKET_NAME', '') or 'ilmdas-files'}/{key}",
+                "checksum_sha256": stored.checksum_sha256,
+                "content_type": mime,
+                "scan_status": locked.scan_status,
+            },
+        )
+        locked.reference = reference_record
         # Text approved for the old file may not describe the new one: review it again.
         text_withdrawn = bool(previous) and locked.ocr_status == DigitalObject.OcrStatus.APPROVED
         if text_withdrawn:
@@ -378,3 +457,62 @@ def check_fixity(
         ok=ok,
     )
     return obj
+
+
+def apply_scan_result(
+    obj: DigitalObject,
+    *,
+    status: str,
+    detail: str = "",
+    actor: Any = None,
+    request: Any = None,
+) -> DigitalObject:
+    """Record the result of a ClamAV scan or an explicit administrative update.
+
+    Uploads and ``rescan_object`` call this with the engine's truthful result;
+    publishing stays blocked until the status is ``clean``.
+    """
+    if status not in DigitalObject.ScanStatus.values:
+        raise ValidationError({"status": ["Choose pending, clean, infected or skipped."]})
+    obj.scan_status = status
+    obj.scan_detail = (detail or "")[:255]
+    obj.updated_by = actor
+    obj.save(update_fields=["scan_status", "scan_detail", "updated_by", "updated_at"])
+    if obj.reference_id:
+        ObjectReference.objects.filter(pk=obj.reference_id).update(scan_status=status)
+    _audit(
+        "archive.object.scan_updated",
+        actor or "system",
+        obj,
+        request,
+        scan_status=status,
+        scan_detail=obj.scan_detail,
+    )
+    return obj
+
+
+def rescan_object(
+    obj: DigitalObject,
+    *,
+    actor: Any = None,
+    request: Any = None,
+    storage: ObjectStorage | None = None,
+) -> DigitalObject:
+    """Re-run the configured ClamAV scan against the stored file."""
+    if not obj.has_file:
+        raise ValidationError({"file": ["This object has no stored file to scan."]})
+    if storage is None:
+        # import locally so tests replacing the module-level class still work
+        storage = ObjectStorage()
+    try:
+        body = storage.get_private(obj.object_key)
+    except ObjectStorageError as exc:
+        raise ServiceUnavailable() from exc
+    result = scan_object(body, obj.file_name)
+    return apply_scan_result(
+        obj,
+        status=result["status"],
+        detail=result.get("detail", ""),
+        actor=actor,
+        request=request,
+    )

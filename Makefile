@@ -15,7 +15,7 @@ DC = docker compose -f docker-compose.dev.yml
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-18s %s\n", $$1, $$2}'
 
-up: ## Build and start backend + Postgres + Elasticsearch + MinIO
+up: ## Build and start backend + Postgres + Elasticsearch + MinIO + ClamAV
 	$(DC) up -d --build
 
 down: ## Stop local Docker services

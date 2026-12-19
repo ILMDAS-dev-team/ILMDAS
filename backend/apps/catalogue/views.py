@@ -19,6 +19,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.constants import ROLE_SYSTEM_ADMINISTRATOR
 from apps.accounts.permissions import HasRole
 from apps.accounts.throttling import UploadRateThrottle
 from apps.archive import delivery
@@ -28,14 +29,17 @@ from apps.core.pagination import NumberedPagination
 
 from . import access, services
 from .constants import CATALOGUE_MANAGER_ROLES
-from .models import Resource
+from .models import Resource, ResourceCategory, ResourceCreator, ResourceType
 from .public import FORMATS, format_of, public_queryset, with_has_media
 from .serializers import (
     CatalogueQuerySerializer,
     PublicItemDetailSerializer,
     PublicItemSerializer,
+    ResourceCategorySerializer,
     ResourceSerializer,
+    ResourceTypeSerializer,
 )
+from .taxonomy import category_options, resource_type_options
 from .throttling import CATALOGUE_THROTTLES, MEDIA_THROTTLES
 
 
@@ -65,6 +69,115 @@ class CataloguePagination(NumberedPagination):
     page_size = 24
 
 
+class _TaxonomyViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Reference values that are edited and retired, never deleted."""
+
+    permission_classes = [IsAuthenticated, HasRole]
+    audit_object_type = ""
+    audit_prefix = ""
+    http_method_names = ["get", "post", "patch", "put", "head", "options"]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.request.query_params.get("active") in ("1", "true"):
+            queryset = queryset.filter(active=True)
+        return queryset
+
+    def _audit(self, action: str, value, **details) -> None:
+        record_audit_event(
+            action=f"{self.audit_prefix}.{action}",
+            actor=self.request.user,
+            object_type=self.audit_object_type,
+            object_id=str(value.pk),
+            details={"code": value.code, "name": value.name, **details},
+            request=self.request,
+        )
+
+    def perform_create(self, serializer):
+        self._audit("created", serializer.save())
+
+    def perform_update(self, serializer):
+        instance = serializer.instance
+        was_active = instance.active
+        changed = sorted(
+            field
+            for field, value in serializer.validated_data.items()
+            if getattr(instance, field) != value
+        )
+        value = serializer.save()
+        if changed:
+            self._audit("updated", value, fields=changed)
+        if was_active and not value.active:
+            self._audit("retired", value)
+
+
+class ResourceTypeManageViewSet(_TaxonomyViewSet):
+    """Administrator-only resource type catalogue (Task B)."""
+
+    queryset = ResourceType.objects.all()
+    serializer_class = ResourceTypeSerializer
+    required_roles = (ROLE_SYSTEM_ADMINISTRATOR,)
+    audit_object_type = "ResourceType"
+    audit_prefix = "catalogue.type"
+
+
+class ResourceCategoryManageViewSet(_TaxonomyViewSet):
+    """Catalogue staff manage the subject/category vocabulary."""
+
+    queryset = ResourceCategory.objects.select_related("parent").all()
+    serializer_class = ResourceCategorySerializer
+    required_roles = CATALOGUE_MANAGER_ROLES
+    audit_object_type = "ResourceCategory"
+    audit_prefix = "catalogue.category"
+
+
+class PublicOptionsView(APIView):
+    """Configured public catalogue options and facet vocabularies."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = CATALOGUE_THROTTLES
+
+    def get(self, request):
+        types = resource_type_options(active_only=True)
+        categories = category_options(active_only=True)
+        return Response(
+            {
+                "resource_types": types,
+                "types": types,
+                "categories": categories,
+                "languages": _options(Resource.Language.choices),
+                "access_levels": _options(Resource.AccessLevel.choices),
+                "carriers": _options(Resource.Carrier.choices),
+                "acquisition_models": _options(Resource.AcquisitionModel.choices),
+                "access_scopes": _options(Resource.AccessScope.choices),
+                "file_formats": _options(Resource.FileFormat.choices),
+                "wcag_levels": _options(Resource.WcagLevel.choices),
+                "formats": [
+                    {"value": "all", "label": "All items"},
+                    {"value": "books", "label": "Books"},
+                    {"value": "journals", "label": "Journals"},
+                    {"value": "video", "label": "Video"},
+                    {"value": "audio", "label": "Audio"},
+                    {"value": "archives", "label": "Archives"},
+                ],
+                "facets": {
+                    "physical": [row for row in types if row["is_physical"]],
+                    "digital": [row for row in types if row["is_digital"]],
+                    "types": types,
+                    "categories": categories,
+                },
+                "physical": [row for row in types if row["is_physical"]],
+                "digital": [row for row in types if row["is_digital"]],
+            }
+        )
+
+
 class ResourceViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
@@ -78,7 +191,18 @@ class ResourceViewSet(
     client. Resources are edited, not deleted, so an identifier is never reused.
     """
 
-    queryset = with_has_media(Resource.objects.select_related("created_by", "updated_by"))
+    queryset = with_has_media(
+        Resource.objects.select_related(
+            "created_by", "updated_by", "resource_type_ref"
+        ).prefetch_related(
+            "categories",
+            "creators__authority_record",
+            "journal",
+            "article",
+            "report",
+            "digital_objects",
+        )
+    )
     serializer_class = ResourceSerializer
     permission_classes = [IsAuthenticated, HasRole]
     required_roles = CATALOGUE_MANAGER_ROLES
@@ -103,14 +227,30 @@ class ResourceViewSet(
     @action(detail=False, methods=["get"], url_path="metadata")
     def metadata(self, request):
         """Form options, so the workspace uses the same vocabulary as the API."""
+        resource_types = resource_type_options(active_only=False)
+        categories = category_options(active_only=False)
         return Response(
             {
-                "resource_types": _options(Resource.ResourceType.choices),
+                "resource_types": [
+                    {"value": row["value"], "label": row["label"]} for row in resource_types
+                ],
+                "resource_type_options": resource_types,
                 "access_levels": _options(Resource.AccessLevel.choices),
                 "languages": _options(Resource.Language.choices),
                 "ownerships": _options(Resource.Ownership.choices),
-                "categories": _options(Resource.Category.choices),
+                "categories": [
+                    {"value": row["value"], "label": row["label"]} for row in categories
+                ],
+                "category_options": categories,
                 "statuses": _options(Resource.ResourceStatus.choices),
+                "creator_roles": _options(ResourceCreator.Role.choices),
+                "carriers": _options(Resource.Carrier.choices),
+                "acquisition_models": _options(Resource.AcquisitionModel.choices),
+                "access_scopes": _options(Resource.AccessScope.choices),
+                "file_formats": _options(Resource.FileFormat.choices),
+                "wcag_levels": _options(Resource.WcagLevel.choices),
+                "physical": [row for row in resource_types if row["is_physical"]],
+                "digital": [row for row in resource_types if row["is_digital"]],
             }
         )
 
@@ -242,7 +382,23 @@ class PublicCatalogueViewSet(
                 | Q(pk__in=transcript_hits)
             )
         if filters["category"]:
-            queryset = queryset.filter(category=filters["category"])
+            queryset = queryset.filter(
+                Q(category=filters["category"]) | Q(categories__code=filters["category"])
+            ).distinct()
+        if filters["type"]:
+            queryset = queryset.filter(resource_type=filters["type"])
+        physical = filters["physical"]
+        if physical not in ("", None):
+            wanted = physical in ("1", "true", "yes")
+            physical_codes = [row["code"] for row in resource_type_options() if row["is_physical"]]
+            clause = Q(resource_type__in=physical_codes) | Q(resource_type_ref__is_physical=True)
+            queryset = queryset.filter(clause if wanted else ~clause)
+        digital = filters["digital"]
+        if digital not in ("", None):
+            wanted = digital in ("1", "true", "yes")
+            digital_codes = [row["code"] for row in resource_type_options() if row["is_digital"]]
+            clause = Q(resource_type__in=digital_codes) | Q(resource_type_ref__is_digital=True)
+            queryset = queryset.filter(clause if wanted else ~clause)
         if filters["language"]:
             queryset = queryset.filter(language=filters["language"])
         if filters["access"] == "public":
@@ -261,18 +417,62 @@ class PublicCatalogueViewSet(
         format_code = query.validated_data["format"]
 
         formats = dict.fromkeys(FORMATS, 0)
+        physical = dict.fromkeys(
+            [row["code"] for row in resource_type_options() if row["is_physical"]], 0
+        )
+        digital = dict.fromkeys(
+            [row["code"] for row in resource_type_options() if row["is_digital"]], 0
+        )
+        types = dict.fromkeys([row["code"] for row in resource_type_options()], 0)
+        type_flags_by_code = {
+            row["code"]: (row["is_physical"], row["is_digital"]) for row in resource_type_options()
+        }
         for row in public_queryset().values("resource_type").annotate(total=Count("id")):
             formats["all"] += row["total"]
-            tab = format_of(row["resource_type"])
+            code = row["resource_type"]
+            tab = format_of(code)
             if tab:
                 formats[tab] += row["total"]
+            if code in types:
+                types[code] += row["total"]
+            flags = type_flags_by_code.get(code)
+            if flags is None:
+                ref = ResourceType.objects.filter(code=code).first()
+                if ref is not None:
+                    flags = (ref.is_physical, ref.is_digital)
+                    if flags[0] and code not in physical:
+                        physical[code] = 0
+                    if flags[1] and code not in digital:
+                        digital[code] = 0
+            if flags:
+                if flags[0]:
+                    physical[code] = physical.get(code, 0) + row["total"]
+                if flags[1]:
+                    digital[code] = digital.get(code, 0) + row["total"]
 
-        categories = dict.fromkeys(Resource.Category.values, 0)
+        category_rows = category_options()
+        configured_categories = ResourceCategory.objects.exists()
+        categories = dict.fromkeys(
+            [row["code"] for row in category_rows]
+            if configured_categories
+            else list(Resource.Category.values),
+            0,
+        )
         rows = public_queryset(format_code).values("category").annotate(total=Count("id"))
         for row in rows:
             if row["category"] in categories:
                 categories[row["category"]] += row["total"]
-        return Response({"formats": formats, "categories": categories})
+        return Response(
+            {
+                "formats": formats,
+                "categories": categories,
+                "types": types,
+                "physical": physical,
+                "digital": digital,
+                "resource_types": [row for row in resource_type_options(active_only=False)],
+                "category_options": category_rows,
+            }
+        )
 
     @action(detail=True, methods=["get"], url_path="cover")
     def cover(self, request, pk=None):

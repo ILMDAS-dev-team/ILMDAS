@@ -129,21 +129,44 @@ class ObjectStorage:
                     exc,
                 )
 
+    @staticmethod
+    def _is_precondition_error(exc: Exception) -> bool:
+        if not isinstance(exc, ClientError):
+            return False
+        response = exc.response or {}
+        code = str(response.get("Error", {}).get("Code", ""))
+        status = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        return code in ("PreconditionFailed", "412", "ConditionalRequestConflict") or status in (
+            409,
+            412,
+        )
+
     def put_private(
         self, object_key: str, body: bytes, content_type: str = "application/octet-stream"
     ) -> StoredObject:
-        if self.exists(object_key):
-            raise ObjectStorageConflictError(
-                f"Object with key '{object_key}' already exists in storage."
-            )
+        """Store a new private object, refusing to overwrite an existing key.
+
+        The conditional write (``IfNoneMatch='*'``) is enforced by object storage, so
+        two concurrent uploads cannot both pass an exists-then-write check.
+        """
         checksum = hashlib.sha256(body).hexdigest()
-        self._client().put_object(
-            Bucket=self.bucket,
-            Key=object_key,
-            Body=body,
-            ContentType=content_type,
-            ACL="private",
-        )
+        try:
+            self._client().put_object(
+                Bucket=self.bucket,
+                Key=object_key,
+                Body=body,
+                ContentType=content_type,
+                ACL="private",
+                IfNoneMatch="*",
+            )
+        except Exception as exc:
+            if self._is_precondition_error(exc):
+                raise ObjectStorageConflictError(
+                    f"Object with key '{object_key}' already exists in storage."
+                ) from exc
+            if isinstance(exc, ObjectStorageError):
+                raise
+            raise ObjectStorageError(f"Could not store object: {exc}") from exc
         return StoredObject(
             reference=f"s3://{self.bucket}/{object_key}",
             checksum_sha256=checksum,
@@ -158,10 +181,6 @@ class ObjectStorage:
         ``fileobj`` must be seekable (Django spools large uploads to a temporary file).
         It is read once for the checksum and once for the (multipart) upload.
         """
-        if self.exists(object_key):
-            raise ObjectStorageConflictError(
-                f"Object with key '{object_key}' already exists in storage."
-            )
         digest = hashlib.sha256()
         size = 0
         fileobj.seek(0)
@@ -170,17 +189,27 @@ class ObjectStorage:
             size += len(chunk)
         fileobj.seek(0)
         try:
-            self._client().upload_fileobj(
-                fileobj,
-                self.bucket,
-                object_key,
-                ExtraArgs={"ContentType": content_type, "ACL": "private"},
+            self._client().put_object(
+                Bucket=self.bucket,
+                Key=object_key,
+                Body=fileobj,
+                ContentLength=size,
+                ContentType=content_type,
+                ACL="private",
+                IfNoneMatch="*",
             )
         except ObjectStorageError:
             raise
         except Exception as exc:
+            if self._is_precondition_error(exc):
+                raise ObjectStorageConflictError(
+                    f"Object with key '{object_key}' already exists in storage."
+                ) from exc
             logger.error("S3 upload failed for key %s: %s", object_key, exc)
             raise ObjectStorageError(f"Could not store object: {exc}") from exc
+        finally:
+            with contextlib.suppress(Exception):
+                fileobj.close()
         return StoredFile(object_key=object_key, checksum_sha256=digest.hexdigest(), size=size)
 
     def open_private_range(

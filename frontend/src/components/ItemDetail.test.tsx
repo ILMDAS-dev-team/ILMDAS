@@ -106,3 +106,46 @@ test("an unknown item says so", async () => {
     "/catalogue"
   )
 })
+
+test("an e-book detail shows its approved registration, optional and accessibility metadata", async () => {
+  renderItem(OPEN_EBOOK)
+
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "Seenaa Oromoo: Jalqaba Hanga Har'aa" })
+  ).toBeInTheDocument()
+  expect(screen.getByText("Jalqaba Hanga Har'aa")).toBeInTheDocument()
+  expect(screen.getByRole("heading", { name: "Summary" })).toBeInTheDocument()
+  expect(
+    screen.getByText("A concise survey of Oromo history from early times to the present day.")
+  ).toBeInTheDocument()
+  expect(screen.getByRole("heading", { name: "Table of contents" })).toBeInTheDocument()
+  expect(screen.getByText(/1\. Early history/).textContent).toBe(
+    "1. Early history\n2. The Gadaa period\n3. Modern times"
+  )
+
+  const row = (label: string) => screen.getByText(label).parentElement
+  expect(screen.getByText("Finfinne University Press")).toBeInTheDocument()
+  expect(row("Acquisition model")).toHaveTextContent("Open access")
+  expect(row("Access scope")).toHaveTextContent("Public")
+  expect(screen.getByText("2nd ed.")).toBeInTheDocument()
+  expect(screen.getByText("9789994412345")).toBeInTheDocument()
+  expect(screen.getByText("10.1000/ilmdas.ebook.001")).toBeInTheDocument()
+  expect(screen.getByText("1234567890")).toBeInTheDocument()
+  expect(screen.getByText("963.2")).toBeInTheDocument()
+  expect(screen.getByText("DT390.O7 H37 2019")).toBeInTheDocument()
+  expect(
+    screen.getByText("Oromo (African people) -- History; Ethiopia -- History")
+  ).toBeInTheDocument()
+  expect(screen.getByText("History, 20th Century")).toBeInTheDocument()
+  expect(screen.getByText("Creative Commons Attribution 4.0 International")).toBeInTheDocument()
+  expect(
+    screen.getByRole("link", {
+      name: "https://creativecommons.org/licenses/by/4.0/",
+    })
+  ).toHaveAttribute("href", "https://creativecommons.org/licenses/by/4.0/")
+
+  expect(row("Screen-reader ready")).toHaveTextContent("Yes")
+  expect(row("Alt text present")).toHaveTextContent("Yes")
+  expect(row("Tagged PDF")).toHaveTextContent("No")
+  expect(row("WCAG level")).toHaveTextContent("AA")
+})

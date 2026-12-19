@@ -78,10 +78,13 @@ docker compose -f docker-compose.dev.yml up -d --build
 | Elasticsearch | http://localhost:9200 | security is off for this local node |
 | MinIO API | http://localhost:9010 | user `ilmdas`, password `ilmdas-local-only` |
 | MinIO console | http://localhost:9011 | same user and password |
+| ClamAV (`clamd`) | `localhost:3310` | local only; backend reaches it as `clamav:3310` |
 
 These passwords exist only for the local Docker stack. They are not production secrets.
 
 Compose starts `minio-init`, which creates the private bucket `ilmdas-files`. You do not need to create it in the console.
+
+Compose also starts a pinned ClamAV container and injects `AV_SCANNER_HOST=clamav`. Uploaded files are scanned before storage: a clean result unlocks publishing, infected files are refused, and if the engine is unavailable the file stays `pending` and publishing is blocked until a rescan succeeds. Uploads are never marked clean without a real `clamd` reply.
 
 Compose injects backend environment with Docker service hostnames. You do not need `backend/.env` for this path.
 

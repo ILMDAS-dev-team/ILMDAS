@@ -6,6 +6,8 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
+from apps.catalogue.models import Resource
+
 from .models import BorrowingRequest, Fine, Loan, PhysicalItem
 
 
@@ -43,10 +45,32 @@ class PhysicalItemSerializer(serializers.ModelSerializer):
             "status",
             "status_label",
             "loanable",
+            "circulation_eligible",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+
+class PhysicalItemCreateSerializer(serializers.ModelSerializer):
+    """Create one physical copy; barcode and identifier fields are server-owned."""
+
+    resource = serializers.PrimaryKeyRelatedField(queryset=Resource.objects.all())
+    status = serializers.ChoiceField(
+        choices=PhysicalItem.Status.choices, required=False, default=PhysicalItem.Status.AVAILABLE
+    )
+
+    class Meta:
+        model = PhysicalItem
+        fields = [
+            "resource",
+            "call_number",
+            "location_room",
+            "location_shelf",
+            "status",
+            "loanable",
+            "circulation_eligible",
+        ]
 
 
 class BorrowingRequestSerializer(serializers.ModelSerializer):

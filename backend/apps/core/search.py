@@ -25,15 +25,10 @@ CATALOGUE_MAPPINGS: dict[str, Any] = {
         "resource_type": {"type": "keyword"},
         "publication_date": {"type": "keyword"},
         "language": {"type": "keyword"},
-        "ownership": {"type": "keyword"},
         "category": {"type": "keyword"},
+        "categories": {"type": "keyword"},
         "access_level": {"type": "keyword"},
-        "status": {"type": "keyword"},
         "published_at": {"type": "date"},
-        "created_at": {"type": "date"},
-        "updated_at": {"type": "date"},
-        "created_by": {"type": "keyword"},
-        "updated_by": {"type": "keyword"},
         # Approved text of the record's files (ILMDAS-53); pending text is never indexed.
         "transcripts": {"type": "text"},
     }

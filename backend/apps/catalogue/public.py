@@ -63,7 +63,7 @@ def public_queryset(format_code: str = "all") -> QuerySet[Resource]:
             status=Resource.ResourceStatus.PUBLISHED,
             access_level__in=PUBLIC_ACCESS_LEVELS,
         )
-    )
+    ).prefetch_related("categories")
     if format_code != "all":
         queryset = queryset.filter(resource_type__in=FORMAT_TYPES[format_code])
     return queryset

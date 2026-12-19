@@ -12,7 +12,7 @@ root [README](../README.md).
 ## What already exists in the repo
 
 - Local stack: [`docker-compose.dev.yml`](../docker-compose.dev.yml) — Django
-  backend image plus Postgres, Elasticsearch, and MinIO. Frontend stays native.
+  backend image plus Postgres, Elasticsearch, MinIO, and ClamAV. Frontend stays native.
 - Images:
   - [`docker/backend/Dockerfile.dev`](../docker/backend/Dockerfile.dev) (local)
   - [`docker/backend/Dockerfile`](../docker/backend/Dockerfile) (production gunicorn)
@@ -34,6 +34,7 @@ approved, expect secrets in these categories:
 | Database | PostgreSQL URL / credentials for the authority store |
 | Search | Elasticsearch URL and index name |
 | Object storage | S3 endpoint, access keys, private bucket name, region |
+| Antivirus | reachable ClamAV `clamd` host/port or Unix socket (`AV_SCANNER_*`), timeout, and current signature database |
 | IIIF | `IIIF_ENDPOINT` only when Cantaloupe (or equivalent) is available |
 | CI | `CODECOV_TOKEN` (optional; enables Codecov uploads when set) |
 

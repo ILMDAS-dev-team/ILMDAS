@@ -187,6 +187,9 @@ export function CatalogueBrowser({
             defaultValue={filters.q}
             hiddenFields={{
               format: format === "all" ? "" : format,
+              type: filters.type,
+              physical: filters.physical,
+              digital: filters.digital,
               category: filters.category,
               language: filters.language,
               access: filters.access,
@@ -205,10 +208,14 @@ export function CatalogueBrowser({
         </p>
       ) : null}
 
-      <CatalogueFilterBar filters={filters} />
+      <CatalogueFilterBar filters={filters} facets={facets} />
 
       {format === "books" && landing ? (
-        <CategoryGrid filters={filters} counts={facets?.categories ?? null} />
+        <CategoryGrid
+          filters={filters}
+          counts={facets?.categories ?? null}
+          options={facets?.category_options ?? null}
+        />
       ) : null}
 
       <CatalogueResults

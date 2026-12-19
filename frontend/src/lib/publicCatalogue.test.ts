@@ -29,6 +29,9 @@ test("reads filters from the URL and drops unknown values", () => {
   expect(filters).toEqual({
     format: "video",
     q: "coffee ceremony",
+    type: "",
+    physical: "",
+    digital: "",
     category: "history",
     language: "",
     access: "member",
@@ -157,4 +160,72 @@ test("cover and read links point at the API, which checks access on every open",
 test("sample data shows no cover images and opens the bundled PDF", () => {
   expect(itemCoverUrl({ id: 1, has_cover: true })).toBeNull()
   expect(itemReadUrl(1)).toBe("/catalogue-sample.pdf")
+})
+
+test("parses availability and type filters and carries them in URLs", () => {
+  const parsed = parseCatalogueFilters({ physical: "true", digital: "0", type: "report" })
+  expect(parsed.filters).toMatchObject({ physical: "1", digital: "", type: "report" })
+  expect(hasActiveFilters(parsed.filters)).toBe(true)
+  expect(
+    catalogueQueryString({ ...DEFAULT_FILTERS, physical: "1", type: "report", category: "science" })
+  ).toBe("type=report&physical=1&category=science")
+  expect(catalogueHref({ ...DEFAULT_FILTERS, digital: "1" })).toBe("/catalogue?digital=1")
+})
+
+test("sample filters by physical, digital and configured type, and exposes facets", async () => {
+  const physical = await fetchItems({ ...DEFAULT_FILTERS, physical: "1" })
+  expect(physical.count).toBeGreaterThan(0)
+  expect(
+    physical.results.every((item) =>
+      ["book", "journal", "manuscript", "map", "other"].includes(item.resource_type)
+    )
+  ).toBe(true)
+
+  const digital = await fetchItems({ ...DEFAULT_FILTERS, digital: "1" })
+  expect(digital.results.some((item) => item.resource_type === "ebook")).toBe(true)
+  expect(digital.results.every((item) => item.resource_type !== "book")).toBe(true)
+
+  const reports = await fetchItems({ ...DEFAULT_FILTERS, type: "report" })
+  expect(reports.results.every((item) => item.resource_type === "report")).toBe(true)
+
+  const facets = await fetchFacets()
+  expect(Object.keys(facets.resource_types ?? {}).length).toBeGreaterThan(0)
+  expect(Object.keys(facets.category_options ?? {}).length).toBeGreaterThan(0)
+  expect(facets.physical?.book ?? 0).toBeGreaterThan(0)
+  expect(facets.digital?.ebook ?? 0).toBeGreaterThan(0)
+})
+
+test("sample e-book detail carries approved public metadata and the list does not", async () => {
+  const item = await fetchItem(1)
+  expect(item).toMatchObject({
+    subtitle: "Jalqaba Hanga Har'aa",
+    publisher: "Finfinne University Press",
+    acquisition_model: "open_access",
+    access_scope: "public",
+    edition_statement: "2nd ed.",
+    e_isbn: "9789994412345",
+    doi: "10.1000/ilmdas.ebook.001",
+    oclc_number: "1234567890",
+    lcsh_headings: ["Oromo (African people) -- History", "Ethiopia -- History"],
+    mesh_headings: ["History, 20th Century"],
+    ddc_classification: "963.2",
+    lc_call_number: "DT390.O7 H37 2019",
+    license_statement: "Creative Commons Attribution 4.0 International",
+    creative_commons_uri: "https://creativecommons.org/licenses/by/4.0/",
+    screen_reader_ready: true,
+    has_alt_text: true,
+    tagged_pdf: false,
+    wcag_level: "AA",
+  })
+  // Staff-only fields never appear in public payloads.
+  expect(item).not.toHaveProperty("vendor_contract_id")
+  expect(item).not.toHaveProperty("storage_object_key")
+  expect(item).not.toHaveProperty("created_by")
+  expect(item).not.toHaveProperty("vendor_url")
+
+  const page = await fetchItems({ ...DEFAULT_FILTERS, q: "Seenaa Oromoo" })
+  expect(page.results[0].title).toBe("Seenaa Oromoo: Jalqaba Hanga Har'aa")
+  expect(page.results[0]).not.toHaveProperty("subtitle")
+  expect(page.results[0]).not.toHaveProperty("publisher")
+  expect(page.results[0]).not.toHaveProperty("screen_reader_ready")
 })

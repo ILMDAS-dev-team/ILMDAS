@@ -32,6 +32,64 @@ export type ItemType =
   | "digital_object"
   | "other"
 
+export type PublicTypeOption = {
+  value: string
+  label: string
+  code?: string
+  name?: string
+  is_physical?: boolean
+  is_digital?: boolean
+  allowed_formats?: string[]
+  default_access_level?: string
+  active?: boolean
+  sort_order?: number
+}
+
+export type PublicCategoryOption = {
+  value: string
+  label: string
+  code?: string
+  name?: string
+  ddc_reference?: string
+  parent?: number | null
+  active?: boolean
+  sort_order?: number
+}
+
+/** Legacy type flags, used by the sample adapter and when the API is unavailable. */
+export const TYPE_CAPABILITIES: Record<string, { physical: boolean; digital: boolean }> = {
+  ebook: { physical: false, digital: true },
+  book: { physical: true, digital: false },
+  audiobook: { physical: false, digital: true },
+  journal: { physical: true, digital: true },
+  article: { physical: false, digital: true },
+  thesis: { physical: false, digital: true },
+  report: { physical: false, digital: true },
+  manuscript: { physical: true, digital: true },
+  map: { physical: true, digital: true },
+  video: { physical: false, digital: true },
+  audio: { physical: false, digital: true },
+  digital_object: { physical: false, digital: true },
+  other: { physical: true, digital: true },
+}
+
+export const FALLBACK_TYPE_OPTIONS: PublicTypeOption[] = (
+  Object.keys(TYPE_CAPABILITIES) as ItemType[]
+).map((code) => ({
+  value: code,
+  label: code.replace(/_/g, " ").replace(/^./, (ch) => ch.toUpperCase()),
+  code,
+  name: code,
+  is_physical: TYPE_CAPABILITIES[code].physical,
+  is_digital: TYPE_CAPABILITIES[code].digital,
+  active: true,
+  sort_order: 0,
+}))
+
+export function typeCapabilities(type: string): { physical: boolean; digital: boolean } {
+  return TYPE_CAPABILITIES[type] ?? { physical: false, digital: false }
+}
+
 /** Which resource types each tab shows. `other` appears only under All items. */
 export const FORMAT_TYPES: Record<Exclude<CatalogueFormat, "all">, ItemType[]> = {
   books: ["ebook", "book"],
@@ -122,11 +180,36 @@ export type ItemCopy = {
   loanable: boolean
 }
 
+export type PublicAcquisitionModel = "purchased" | "subscription" | "open_access" | "dda"
+export type PublicAccessScope = "public" | "registered_members" | "on_campus_only" | "staff_only"
+export type PublicWcagLevel = "A" | "AA" | "AAA"
+
 export type CatalogueItemDetail = Omit<CatalogueItem, "access"> & {
   description: string
   access: ResourceAccess
   media: ItemMedia[]
   copies: ItemCopy[]
+  /** Approved public e-book metadata; optional for legacy records and older payloads. */
+  subtitle?: string
+  publisher?: string
+  acquisition_model?: PublicAcquisitionModel | ""
+  access_scope?: PublicAccessScope | ""
+  edition_statement?: string
+  e_isbn?: string
+  doi?: string
+  oclc_number?: string
+  lcsh_headings?: string[]
+  mesh_headings?: string[]
+  ddc_classification?: string
+  lc_call_number?: string
+  summary?: string
+  table_of_contents?: string
+  license_statement?: string
+  creative_commons_uri?: string
+  screen_reader_ready?: boolean | null
+  has_alt_text?: boolean | null
+  tagged_pdf?: boolean | null
+  wcag_level?: PublicWcagLevel | ""
 }
 
 export type CataloguePage = {
@@ -142,6 +225,12 @@ export type CataloguePage = {
 export type CatalogueFacets = {
   formats: Record<CatalogueFormat, number>
   categories: Record<Category, number>
+  /** Configured vocabularies and capability facets (from `/items/facets/`). */
+  types?: Record<string, number>
+  physical?: Record<string, number>
+  digital?: Record<string, number>
+  resource_types?: PublicTypeOption[]
+  category_options?: PublicCategoryOption[]
 }
 
 // ---- Filters in the URL ----
@@ -149,6 +238,12 @@ export type CatalogueFacets = {
 export type CatalogueFilters = {
   format: CatalogueFormat
   q: string
+  /** Configured resource type code, or blank for every type. */
+  type: string
+  /** Filter to physical-capable types (`physical=1`). */
+  physical: "" | "1"
+  /** Filter to digital-capable types (`digital=1`). */
+  digital: "" | "1"
   category: Category | ""
   language: ItemLanguage | ""
   access: AccessFilter | ""
@@ -159,6 +254,9 @@ export type CatalogueFilters = {
 export const DEFAULT_FILTERS: CatalogueFilters = {
   format: "all",
   q: "",
+  type: "",
+  physical: "",
+  digital: "",
   category: "",
   language: "",
   access: "",
@@ -195,6 +293,10 @@ export function normaliseCategory(slug: string): Category | null {
   return CATEGORY_ALIASES[value] ?? null
 }
 
+function flag(value: string): "" | "1" {
+  return ["1", "true", "yes"].includes(value.trim().toLowerCase()) ? "1" : ""
+}
+
 export type ParsedFilters = { filters: CatalogueFilters; droppedCategory: string | null }
 
 /** Read the filters from the URL, dropping anything the catalogue doesn't know. */
@@ -206,6 +308,9 @@ export function parseCatalogueFilters(params: SearchParams): ParsedFilters {
     filters: {
       format: (pick(first(params.format), FORMATS, "all") || "all") as CatalogueFormat,
       q: first(params.q).replace(/\s+/g, " ").slice(0, 200),
+      type: first(params.type).slice(0, 64),
+      physical: flag(first(params.physical)),
+      digital: flag(first(params.digital)),
       category: category ?? "",
       language: pick(first(params.language), ITEM_LANGUAGES, ""),
       access: pick(first(params.access), ACCESS_FILTERS, ""),
@@ -229,6 +334,9 @@ export function catalogueQueryString(
   const query = new URLSearchParams()
   if (next.format !== "all") query.set("format", next.format)
   if (next.q) query.set("q", next.q)
+  if (next.type) query.set("type", next.type)
+  if (next.physical) query.set("physical", "1")
+  if (next.digital) query.set("digital", "1")
   if (next.category) query.set("category", next.category)
   if (next.language) query.set("language", next.language)
   if (next.access) query.set("access", next.access)
@@ -247,7 +355,26 @@ export function catalogueHref(
 
 /** Whether a search or filter is active (so results show instead of the landing view). */
 export function hasActiveFilters(filters: CatalogueFilters): boolean {
-  return Boolean(filters.q || filters.category || filters.language || filters.access)
+  return Boolean(
+    filters.q ||
+    filters.type ||
+    filters.physical ||
+    filters.digital ||
+    filters.category ||
+    filters.language ||
+    filters.access
+  )
+}
+
+/** The label for a configured code, falling back to its configured name. */
+export function configuredLabel(
+  t: (key: string) => string,
+  prefix: string,
+  code: string,
+  fallback: string
+): string {
+  const translated = t(`${prefix}.${code}`)
+  return translated === `${prefix}.${code}` ? fallback : translated
 }
 
 /** Fill `{name}` placeholders in a translated string. */

@@ -32,6 +32,7 @@ from apps.audit.models import record_audit_event
 from apps.core.content_type import detect_mime_type
 from apps.core.exceptions import Conflict, ServiceUnavailable
 from apps.core.redaction import validate_no_card_number
+from apps.core.scanner import MalwareScanStatus, scan_object
 from apps.core.storage import ObjectStorage, ObjectStorageError
 from apps.payments.services import cancel_open_payments
 
@@ -266,6 +267,11 @@ def upload_document(
     content_type = detect_mime_type(body)
     if content_type not in ALLOWED_DOCUMENT_TYPES:
         raise ValidationError({"file": ["Upload a PDF, JPEG or PNG file."]})
+
+    # SEC-09: supporting documents go through the configured ClamAV engine too.
+    scan_result = scan_object(body, getattr(uploaded, "name", "") or "")
+    if scan_result["status"] == MalwareScanStatus.INFECTED:
+        raise ValidationError({"file": [f"Malware detected: {scan_result['detail']}"]})
 
     object_key = f"membership/requests/{membership_request.pk}/{uuid.uuid4().hex}"
     storage = storage or ObjectStorage()

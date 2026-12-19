@@ -2,6 +2,7 @@
 
 import Link from "next/link"
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react"
+import { Icon } from "@/components/Icon"
 import { useOptionalAuth } from "@/context/AuthContext"
 import { errorMessage } from "@/lib/apiErrors"
 import {
@@ -12,6 +13,7 @@ import {
   formatSize,
   KIND_OPTIONS,
   registerObject,
+  updateObject,
   uploadObjectFile,
   type DigitalObject,
   type ObjectKind,
@@ -32,6 +34,42 @@ function defaultKind(type: ResourceType): ObjectKind {
   return "pdf"
 }
 
+const OCR_STATUS_LABELS: Record<string, string> = {
+  none: "No OCR",
+  pending: "Pending review",
+  approved: "Approved for search",
+}
+
+const FULLTEXT_STATUS_LABELS: Record<string, string> = {
+  none: "Not indexed",
+  pending: "Pending indexing",
+  indexed: "Indexed for search",
+}
+
+const SCAN_STATUS_LABELS: Record<string, string> = {
+  pending: "Not yet scanned",
+  clean: "Scan clean",
+  infected: "Malware detected",
+  skipped: "Scan skipped",
+}
+
+function yesNo(value: boolean | null | undefined): string {
+  if (value === true) return "Yes"
+  if (value === false) return "No"
+  return "—"
+}
+
+function kindIconName(kind: ObjectKind): string {
+  if (kind === "video") return "play"
+  if (kind === "audio") return "audio"
+  if (kind === "image") return "image"
+  return "file"
+}
+
+function scanLabel(item: Pick<DigitalObject, "scan_status" | "scan_label">): string {
+  return item.scan_label || SCAN_STATUS_LABELS[item.scan_status ?? ""] || item.scan_status || "—"
+}
+
 /**
  * Cover image and the record's digital files (ILMDAS-40, ILMDAS-55, ILMDAS-56).
  *
@@ -42,9 +80,21 @@ function defaultKind(type: ResourceType): ObjectKind {
 export function ResourceFiles({
   resource,
   onChange,
+  allowedFormats = [],
+  showDigital = true,
+  defaultFormat = "",
+  watermarkRequired = false,
 }: {
   resource: Resource | null
   onChange: (resource: Resource) => void
+  /** File kinds the selected configured type allows; empty means all kinds. */
+  allowedFormats?: string[]
+  /** Whether the selected type is digital-capable (covers can exist on any type). */
+  showDigital?: boolean
+  /** Preferred upload kind chosen in the resource form. */
+  defaultFormat?: string
+  /** Mark newly uploaded files for on-screen watermarking. */
+  watermarkRequired?: boolean
 }) {
   const auth = useOptionalAuth()
   const canUpload = ARCHIVE_UPLOAD_ROLES.some((role) => auth?.hasRole(role))
@@ -62,6 +112,11 @@ export function ResourceFiles({
 
   const resourceId = resource?.id ?? null
   const resourceType = resource?.resource_type ?? null
+  const kindOptions =
+    allowedFormats.length > 0
+      ? KIND_OPTIONS.filter((option) => allowedFormats.includes(option.value))
+      : KIND_OPTIONS
+  const usableKinds = kindOptions.length > 0 ? kindOptions : KIND_OPTIONS
 
   const loadObjects = useCallback(async () => {
     if (resourceId === null) return
@@ -76,14 +131,26 @@ export function ResourceFiles({
     setObjects([])
     setError(null)
     setMessage(null)
-    if (resourceType) setKind(defaultKind(resourceType))
+    if (resourceType) {
+      const preferred = defaultFormat || defaultKind(resourceType)
+      setKind(
+        usableKinds.some((option) => option.value === preferred)
+          ? (preferred as ObjectKind)
+          : usableKinds[0].value
+      )
+    }
     void loadObjects()
-  }, [loadObjects, resourceType])
+    // `allowedFormats` is a fresh array in most callers: compare its contents.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadObjects, resourceType, allowedFormats.join(","), defaultFormat])
 
   if (resource === null) {
     return (
       <section className="catalogue-info-card" aria-labelledby="resource-files-heading">
-        <h2 id="resource-files-heading">Cover and digital files</h2>
+        <h2 id="resource-files-heading" className="resource-files-heading">
+          <Icon name="layers" className="resource-files-icon" width={18} height={18} />
+          Cover and digital files
+        </h2>
         <p>Save the record first, then add a cover image and its digital files here.</p>
       </section>
     )
@@ -91,6 +158,8 @@ export function ResourceFiles({
 
   const current = resource
   const busy = coverBusy || progress !== null
+  const showSystemMetadata =
+    current.resource_type === "ebook" || current.has_file || objects.length > 0
 
   function begin() {
     setError(null)
@@ -127,6 +196,9 @@ export function ResourceFiles({
     try {
       const target = retrying ?? (await registerObject(current.id, kind, label.trim()))
       const uploaded = await uploadObjectFile(target.id, picked, setProgress)
+      if (watermarkRequired && !uploaded.watermark_required) {
+        await updateObject(target.id, { watermark_required: true })
+      }
       setMessage(`${uploaded.file_name} uploaded and checksum verified.`)
       setLabel("")
       onChange({ ...current, has_file: current.has_file || uploaded.is_deliverable })
@@ -159,13 +231,19 @@ export function ResourceFiles({
     }
   }
 
-  const accept = KIND_OPTIONS.find((option) => option.value === kind)?.accept ?? ""
+  const accept = usableKinds.find((option) => option.value === kind)?.accept ?? ""
 
   return (
     <section className="catalogue-info-card" aria-labelledby="resource-files-heading">
-      <h2 id="resource-files-heading">Cover and digital files</h2>
+      <h2 id="resource-files-heading" className="resource-files-heading">
+        <Icon name="layers" className="resource-files-icon" width={18} height={18} />
+        Cover and digital files
+      </h2>
 
-      <h3 className="resource-files-title">Cover image</h3>
+      <h3 className="resource-files-title">
+        <Icon name="image" className="resource-files-icon" width={16} height={16} />
+        Cover image
+      </h3>
       {current.has_cover ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -179,21 +257,28 @@ export function ResourceFiles({
       <div className="resource-files-actions">
         <button
           type="button"
-          className="catalogue-btn catalogue-btn-outline catalogue-btn-small"
+          className="catalogue-btn catalogue-btn-outline catalogue-btn-small resource-files-btn"
           onClick={() => coverInput.current?.click()}
           disabled={busy}
         >
+          <Icon
+            name={coverBusy ? "spinner" : "upload"}
+            className={`resource-files-icon${coverBusy ? " resource-files-spinner" : ""}`}
+            width={15}
+            height={15}
+          />
           {coverBusy ? "Saving…" : current.has_cover ? "Replace cover" : "Add cover"}
         </button>
         {current.has_cover ? (
           <button
             type="button"
-            className="catalogue-btn catalogue-btn-danger catalogue-btn-small"
+            className="catalogue-btn catalogue-btn-danger catalogue-btn-small resource-files-btn"
             onClick={() =>
               void changeCover(() => removeResourceAsset(current.id, "cover"), "Cover removed.")
             }
             disabled={busy}
           >
+            <Icon name="trash" className="resource-files-icon" width={15} height={15} />
             Remove cover
           </button>
         ) : null}
@@ -208,119 +293,265 @@ export function ResourceFiles({
       />
       <p className="catalogue-help">JPEG, PNG or WebP, up to 2 MB.</p>
 
-      <h3 className="resource-files-title">Digital files</h3>
-      {objects.length === 0 ? (
-        <p className="catalogue-help">
-          No digital files yet. Readers see &quot;Digital copy coming soon&quot;.
-        </p>
-      ) : (
-        <ul className="resource-files-list" aria-label="Digital files">
-          {objects.map((item) => (
-            <li key={item.id} className="resource-files-item">
-              <span className="resource-files-name">
-                {item.label || item.kind_label}
-                {item.role === "master" ? " (master)" : ""}
-              </span>
-              <span className="catalogue-help">
-                {item.file_name
-                  ? [item.file_name, formatSize(item.size), formatDuration(item.duration_seconds)]
-                      .filter(Boolean)
-                      .join(" · ")
-                  : item.identifier}
-              </span>
-              <span className={`resource-files-status resource-files-status-${item.status}`}>
-                {item.status_label}
-              </span>
-              {item.status === "failed" && item.failure_reason ? (
-                <span className="catalogue-error">{item.failure_reason}</span>
-              ) : null}
-              <Link href={`/staff/archive/${item.id}`}>Open in Archive</Link>
-              {canUpload ? (
-                <span className="resource-files-actions">
-                  {item.status !== "complete" ? (
-                    <button
-                      type="button"
-                      className="catalogue-btn catalogue-btn-outline catalogue-btn-small"
-                      onClick={() => pickFor(item)}
-                      disabled={busy}
-                    >
-                      {item.status === "failed" ? "Retry upload" : "Upload file"}
-                    </button>
+      {showDigital ? (
+        <>
+          <h3 className="resource-files-title">
+            <Icon name="digital" className="resource-files-icon" width={16} height={16} />
+            Digital files
+          </h3>
+          {objects.length === 0 ? (
+            <p className="catalogue-help">
+              No digital files yet. Readers see &quot;Digital copy coming soon&quot;.
+            </p>
+          ) : (
+            <ul className="resource-files-list" aria-label="Digital files">
+              {objects.map((item) => (
+                <li key={item.id} className="resource-files-item">
+                  <span className="resource-files-name">
+                    <Icon
+                      name={kindIconName(item.kind)}
+                      className="resource-files-icon"
+                      width={15}
+                      height={15}
+                    />
+                    {item.label || item.kind_label}
+                    {item.role === "master" ? " (master)" : ""}
+                  </span>
+                  <span className="catalogue-help">
+                    {item.file_name
+                      ? [
+                          item.file_name,
+                          formatSize(item.size),
+                          formatDuration(item.duration_seconds),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : item.identifier}
+                  </span>
+                  {item.file_name ? (
+                    <span className="catalogue-help resource-files-technical">
+                      {[
+                        item.sha256 ? `SHA-256 ${item.sha256}` : "",
+                        item.pages !== null ? `${item.pages} pages` : "",
+                        item.reflowable === true
+                          ? "Reflowable"
+                          : item.reflowable === false
+                            ? "Fixed layout"
+                            : "",
+                        `Scan: ${scanLabel(item)}`,
+                        `OCR: ${OCR_STATUS_LABELS[item.ocr_status] ?? item.ocr_status}`,
+                        `Full text: ${
+                          FULLTEXT_STATUS_LABELS[item.fulltext_index_status ?? ""] ?? "Not indexed"
+                        }`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
                   ) : null}
-                  <button
-                    type="button"
-                    className="catalogue-btn catalogue-btn-danger catalogue-btn-small"
-                    onClick={() => void onRemove(item)}
+                  <span className={`resource-files-status resource-files-status-${item.status}`}>
+                    {item.status_label}
+                  </span>
+                  {item.status === "failed" && item.failure_reason ? (
+                    <span className="catalogue-error">{item.failure_reason}</span>
+                  ) : null}
+                  <Link href={`/staff/archive/${item.id}`}>Open in Archive</Link>
+                  {canUpload ? (
+                    <span className="resource-files-actions">
+                      {item.status !== "complete" ? (
+                        <button
+                          type="button"
+                          className="catalogue-btn catalogue-btn-outline catalogue-btn-small resource-files-btn"
+                          onClick={() => pickFor(item)}
+                          disabled={busy}
+                        >
+                          <Icon
+                            name={item.status === "failed" ? "refresh" : "upload"}
+                            className="resource-files-icon"
+                            width={15}
+                            height={15}
+                          />
+                          {item.status === "failed" ? "Retry upload" : "Upload file"}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="catalogue-btn catalogue-btn-danger catalogue-btn-small resource-files-btn"
+                        onClick={() => void onRemove(item)}
+                        disabled={busy}
+                        aria-label={`Remove ${item.label || item.kind_label}`}
+                      >
+                        <Icon name="trash" className="resource-files-icon" width={15} height={15} />
+                        Remove
+                      </button>
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {canUpload ? (
+            <div className="resource-files-add">
+              <div className="resource-files-add-fields">
+                <label className="catalogue-field">
+                  <span className="resource-files-field-label">
+                    <Icon
+                      name={kindIconName(kind)}
+                      className="resource-files-icon"
+                      width={15}
+                      height={15}
+                    />
+                    File type
+                  </span>
+                  <select
+                    className="catalogue-input resource-files-control"
+                    value={kind}
+                    onChange={(event) => setKind(event.target.value as ObjectKind)}
                     disabled={busy}
-                    aria-label={`Remove ${item.label || item.kind_label}`}
                   >
-                    Remove
-                  </button>
-                </span>
+                    {usableKinds.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="catalogue-field">
+                  <span className="resource-files-field-label">
+                    <Icon name="book" className="resource-files-icon" width={15} height={15} />
+                    Label (optional)
+                  </span>
+                  <input
+                    className="catalogue-input resource-files-control"
+                    value={label}
+                    onChange={(event) => setLabel(event.target.value)}
+                    placeholder="e.g. Part 1"
+                    maxLength={120}
+                    disabled={busy}
+                  />
+                </label>
+              </div>
+              <button
+                type="button"
+                className="resource-files-upload-btn"
+                onClick={() => pickFor(null)}
+                disabled={busy}
+              >
+                <Icon
+                  name={progress !== null ? "spinner" : "upload"}
+                  className={`resource-files-icon${progress !== null ? " resource-files-spinner" : ""}`}
+                  width={18}
+                  height={18}
+                />
+                <span>{progress !== null ? "Uploading…" : "Add file"}</span>
+              </button>
+              {progress !== null ? (
+                <div className="resource-files-progress-wrap">
+                  <progress
+                    className="resource-files-progress"
+                    value={Math.round(progress * 100)}
+                    max={100}
+                    aria-label="Upload progress"
+                  />
+                  <span className="resource-files-progress-pct">
+                    {Math.round(progress * 100)}%
+                  </span>
+                </div>
               ) : null}
-            </li>
-          ))}
-        </ul>
+              <p className="catalogue-help">
+                The server checks the real file type and stores a SHA-256 checksum. Readers can open
+                the file once the record is published and their access allows.
+              </p>
+            </div>
+          ) : (
+            <p className="catalogue-help">Only Digital Archivists can add or replace files.</p>
+          )}
+          <input
+            ref={fileInput}
+            type="file"
+            accept={accept}
+            hidden
+            aria-label="Digital file"
+            onChange={(event) => void onPickFile(event)}
+          />
+        </>
+      ) : (
+        <p className="catalogue-help">
+          This resource type is not digital-capable, so it has no digital files.
+        </p>
       )}
 
-      {canUpload ? (
-        <div className="resource-files-add">
-          <label className="catalogue-field">
-            <span>File type</span>
-            <select
-              value={kind}
-              onChange={(event) => setKind(event.target.value as ObjectKind)}
-              disabled={busy}
-            >
-              {KIND_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="catalogue-field">
-            <span>Label (optional)</span>
-            <input
-              value={label}
-              onChange={(event) => setLabel(event.target.value)}
-              placeholder="e.g. Part 1"
-              maxLength={120}
-              disabled={busy}
-            />
-          </label>
-          <button
-            type="button"
-            className="catalogue-btn catalogue-btn-outline catalogue-btn-small"
-            onClick={() => pickFor(null)}
-            disabled={busy}
-          >
-            {progress !== null ? "Uploading…" : "Add file"}
-          </button>
-          {progress !== null ? (
-            <progress
-              className="resource-files-progress"
-              value={Math.round(progress * 100)}
-              max={100}
-              aria-label="Upload progress"
-            />
-          ) : null}
+      {showSystemMetadata ? (
+        <div className="resource-files-system" data-testid="system-file-metadata">
+          <h3 className="resource-files-title">
+            <Icon name="archive" className="resource-files-icon" width={16} height={16} />
+            System-generated file metadata
+          </h3>
           <p className="catalogue-help">
-            The server checks the real file type and stores a SHA-256 checksum. Readers can open the
-            file once the record is published and their access allows.
+            Read-only values computed by the server from the stored file. They update when a file is
+            uploaded or scanned.
           </p>
+          <dl className="catalogue-status-list">
+            <div>
+              <dt>File name</dt>
+              <dd>
+                {current.file_name
+                  ? [current.file_name, current.file_mime].filter(Boolean).join(" · ")
+                  : "No file uploaded yet"}
+              </dd>
+            </div>
+            <div>
+              <dt>File size</dt>
+              <dd>
+                {current.file_size !== null && current.file_size !== undefined
+                  ? formatSize(current.file_size)
+                  : "—"}
+              </dd>
+            </div>
+            <div>
+              <dt>SHA-256 checksum</dt>
+              <dd>
+                <code>{current.file_sha256 || "—"}</code>
+              </dd>
+            </div>
+            <div>
+              <dt>Pages</dt>
+              <dd>{current.pages ?? "—"}</dd>
+            </div>
+            <div>
+              <dt>Reflowable</dt>
+              <dd>{yesNo(current.reflowable)}</dd>
+            </div>
+            <div>
+              <dt>Scan status</dt>
+              <dd>
+                {current.scan_status_label ||
+                  SCAN_STATUS_LABELS[current.scan_status ?? ""] ||
+                  current.scan_status ||
+                  "—"}
+              </dd>
+            </div>
+            <div>
+              <dt>OCR status</dt>
+              <dd>{OCR_STATUS_LABELS[current.ocr_status ?? ""] || current.ocr_status || "—"}</dd>
+            </div>
+            <div>
+              <dt>Full-text index</dt>
+              <dd>
+                {FULLTEXT_STATUS_LABELS[current.fulltext_index_status ?? ""] ||
+                  current.fulltext_index_status ||
+                  "—"}
+              </dd>
+            </div>
+            <div>
+              <dt>Storage object key</dt>
+              <dd>
+                <code>{current.storage_object_key || "—"}</code>
+              </dd>
+            </div>
+          </dl>
         </div>
-      ) : (
-        <p className="catalogue-help">Only Digital Archivists can add or replace files.</p>
-      )}
-      <input
-        ref={fileInput}
-        type="file"
-        accept={accept}
-        hidden
-        aria-label="Digital file"
-        onChange={(event) => void onPickFile(event)}
-      />
+      ) : null}
 
       {message ? (
         <p className="resource-files-message" role="status">

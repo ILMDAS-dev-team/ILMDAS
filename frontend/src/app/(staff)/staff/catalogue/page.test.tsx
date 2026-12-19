@@ -35,7 +35,7 @@ test("a librarian sees the catalogue workspace", async () => {
   render(<CatalogueStaffPage />)
 
   expect(
-    await screen.findByRole("heading", { name: "New e-book resource", level: 1 })
+    await screen.findByRole("heading", { name: "New catalogue resource", level: 1 })
   ).toBeInTheDocument()
   expect(screen.getByRole("heading", { name: "Catalogue resources", level: 2 })).toBeInTheDocument()
   expect(fetchResources).toHaveBeenCalled()

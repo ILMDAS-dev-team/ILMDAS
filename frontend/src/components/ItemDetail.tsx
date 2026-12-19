@@ -12,6 +12,7 @@ import { ApiRequestError } from "@/lib/apiErrors"
 import {
   DEFAULT_FILTERS,
   catalogueHref,
+  configuredLabel,
   fetchItem,
   playableMedia,
   type CatalogueItemDetail,
@@ -87,6 +88,59 @@ export function ItemDetail({ id }: { id: number }) {
   const playable = playableMedia(item).filter((m) => m.kind !== "image" || scans.length === 0)
   const callNumber = item.copies.find((copy) => copy.call_number)?.call_number
   const rights = item.media.find((m) => m.rights_statement || m.attribution)
+  const yesNo = (value: boolean | null | undefined): string | null =>
+    value === null || value === undefined
+      ? null
+      : value
+        ? t("catalogue.detail.yes")
+        : t("catalogue.detail.no")
+  const ebookRows: [string, ReactNode][] = []
+  const addRow = (label: string, value: ReactNode) => ebookRows.push([label, value])
+  if (item.publisher) addRow(t("catalogue.detail.publisher"), item.publisher)
+  if (item.acquisition_model) {
+    addRow(
+      t("catalogue.detail.acquisitionModel"),
+      configuredLabel(t, "catalogue.acquisition", item.acquisition_model, item.acquisition_model)
+    )
+  }
+  if (item.access_scope) {
+    addRow(
+      t("catalogue.detail.accessScope"),
+      configuredLabel(t, "catalogue.accessScope", item.access_scope, item.access_scope)
+    )
+  }
+  if (item.edition_statement) addRow(t("catalogue.detail.edition"), item.edition_statement)
+  if (item.e_isbn) addRow(t("catalogue.detail.eIsbn"), item.e_isbn)
+  if (item.doi) addRow(t("catalogue.detail.doi"), item.doi)
+  if (item.oclc_number) addRow(t("catalogue.detail.oclc"), item.oclc_number)
+  if (item.ddc_classification) addRow(t("catalogue.detail.ddc"), item.ddc_classification)
+  if (item.lc_call_number) addRow(t("catalogue.detail.lcCallNumber"), item.lc_call_number)
+  if (item.lcsh_headings && item.lcsh_headings.length > 0) {
+    addRow(t("catalogue.detail.lcsh"), item.lcsh_headings.join("; "))
+  }
+  if (item.mesh_headings && item.mesh_headings.length > 0) {
+    addRow(t("catalogue.detail.mesh"), item.mesh_headings.join("; "))
+  }
+  if (item.license_statement) {
+    addRow(t("catalogue.detail.licenceStatement"), item.license_statement)
+  }
+  if (item.creative_commons_uri) {
+    const cc = /^https?:\/\//i.test(item.creative_commons_uri) ? (
+      <a href={item.creative_commons_uri} target="_blank" rel="noopener noreferrer">
+        {item.creative_commons_uri}
+      </a>
+    ) : (
+      item.creative_commons_uri
+    )
+    addRow(t("catalogue.detail.creativeCommons"), cc)
+  }
+  const screenReader = yesNo(item.screen_reader_ready)
+  if (screenReader) addRow(t("catalogue.detail.screenReaderReady"), screenReader)
+  const altText = yesNo(item.has_alt_text)
+  if (altText) addRow(t("catalogue.detail.altText"), altText)
+  const taggedPdf = yesNo(item.tagged_pdf)
+  if (taggedPdf) addRow(t("catalogue.detail.taggedPdf"), taggedPdf)
+  if (item.wcag_level) addRow(t("catalogue.detail.wcagLevel"), item.wcag_level)
   const details: [string, ReactNode][] = [
     [t("catalogue.detail.language"), t(`catalogue.language.${item.language}`)],
     [
@@ -105,6 +159,7 @@ export function ItemDetail({ id }: { id: number }) {
     ...(callNumber ? [[t("catalogue.detail.callNumber"), callNumber] as [string, ReactNode]] : []),
     [t("catalogue.detail.published"), item.publication_year || "—"],
     [t("catalogue.detail.identifier"), item.identifier],
+    ...ebookRows,
   ]
 
   return (
@@ -138,6 +193,11 @@ export function ItemDetail({ id }: { id: number }) {
         <div className="catalogue-detail-main">
           <ItemTag item={item} />
           <h1 lang={item.language}>{item.title}</h1>
+          {item.subtitle ? (
+            <p className="catalogue-detail-subtitle" lang={item.language}>
+              {item.subtitle}
+            </p>
+          ) : null}
           <p className="catalogue-detail-byline">
             {[item.creator, item.publication_year].filter(Boolean).join(" · ")}
           </p>
@@ -148,6 +208,22 @@ export function ItemDetail({ id }: { id: number }) {
           ) : (
             <p className="catalogue-detail-description">{t("catalogue.detail.noDescription")}</p>
           )}
+          {item.summary ? (
+            <>
+              <h2>{t("catalogue.detail.summary")}</h2>
+              <p className="catalogue-detail-description" lang={item.language}>
+                {item.summary}
+              </p>
+            </>
+          ) : null}
+          {item.table_of_contents ? (
+            <>
+              <h2>{t("catalogue.detail.tableOfContents")}</h2>
+              <p className="catalogue-detail-toc" lang={item.language}>
+                {item.table_of_contents}
+              </p>
+            </>
+          ) : null}
           <h2>{t("catalogue.detail.details")}</h2>
           <dl className="catalogue-detail-list">
             {details.map(([label, value]) => (

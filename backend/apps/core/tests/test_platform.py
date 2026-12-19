@@ -172,7 +172,7 @@ def test_object_upload_is_not_anonymously_readable(api_client, django_user_model
     with patch("apps.core.views.ObjectStorage.put_private", return_value=stored):
         created = api_client.post(
             "/api/v1/storage/objects/",
-            {"objectKey": "manuscripts/1", "bodyBase64": base64.b64encode(body).decode()},
+            {"bodyBase64": base64.b64encode(body).decode()},
             format="json",
         )
     assert created.status_code == 201
@@ -381,7 +381,7 @@ def test_object_upload_maps_storage_failure(api_client, django_user_model):
     ):
         response = api_client.post(
             "/api/v1/storage/objects/",
-            {"objectKey": "manuscripts/1", "bodyBase64": base64.b64encode(b"page").decode()},
+            {"bodyBase64": base64.b64encode(b"page").decode()},
             format="json",
         )
     assert response.status_code == 503
@@ -399,7 +399,16 @@ def test_object_detail_and_not_found(api_client, django_user_model):
     api_client.force_authenticate(user)
     found = api_client.get(f"/api/v1/storage/objects/{record.id}/")
     assert found.status_code == 200
-    assert found.data["reference"] == record.reference
+    assert "reference" not in found.data
+    api_client.force_authenticate(make_user("archivist_detail", ROLE_DIGITAL_ARCHIVIST))
+    archivist_found = api_client.get(f"/api/v1/storage/objects/{record.id}/")
+    assert archivist_found.status_code == 200
+    assert archivist_found.data["reference"] == record.reference
+    api_client.force_authenticate(make_user("admin_detail", ROLE_SYSTEM_ADMINISTRATOR))
+    admin_found = api_client.get(f"/api/v1/storage/objects/{record.id}/")
+    assert admin_found.status_code == 200
+    assert admin_found.data["reference"] == record.reference
+    api_client.force_authenticate(user)
     missing = api_client.get("/api/v1/storage/objects/99999/")
     assert missing.status_code == 404
     assert missing.data["code"] == "not_found"
@@ -578,9 +587,7 @@ def test_object_reference_str():
 
 
 @pytest.mark.django_db
-def test_upload_existing_object_key_returns_conflict_and_preserves_object(
-    api_client, django_user_model
-):
+def test_upload_rejects_client_supplied_object_key(api_client, django_user_model):
     user = make_user("archivist", ROLE_DIGITAL_ARCHIVIST)
     api_client.force_authenticate(user)
     initial_record = ObjectReference.objects.create(
@@ -597,10 +604,38 @@ def test_upload_existing_object_key_returns_conflict_and_preserves_object(
             },
             format="json",
         )
-        assert response.status_code == 409
-        assert response.data["code"] == "conflict"
+        assert response.status_code == 400
+        assert response.data["code"] == "validation_error"
+        assert "objectKey" in response.data["errors"]
         mock_put.assert_not_called()
 
+    refreshed = ObjectReference.objects.get(pk=initial_record.id)
+    assert refreshed.checksum_sha256 == "original-checksum"
+
+
+@pytest.mark.django_db
+def test_upload_server_key_conflict_preserves_existing_record(api_client, django_user_model):
+    from apps.core.storage import ObjectStorageConflictError
+
+    user = make_user("archivist_conflict", ROLE_DIGITAL_ARCHIVIST)
+    api_client.force_authenticate(user)
+    initial_record = ObjectReference.objects.create(
+        object_key="archive/generated/key",
+        reference="s3://ilmdas-files/archive/generated/key",
+        checksum_sha256="original-checksum",
+    )
+    with patch(
+        "apps.core.views.ObjectStorage.put_private",
+        side_effect=ObjectStorageConflictError("exists"),
+    ) as mock_put:
+        response = api_client.post(
+            "/api/v1/storage/objects/",
+            {"bodyBase64": base64.b64encode(b"new-content").decode()},
+            format="json",
+        )
+    assert response.status_code == 409
+    assert response.data["code"] == "conflict"
+    mock_put.assert_called_once()
     refreshed = ObjectReference.objects.get(pk=initial_record.id)
     assert refreshed.checksum_sha256 == "original-checksum"
 
@@ -935,14 +970,58 @@ def test_upload_malware_scan_rejects_eicar(api_client, django_user_model):
     user = make_user("archivist_malware", ROLE_DIGITAL_ARCHIVIST)
     api_client.force_authenticate(user)
     eicar_bytes = b"%PDF-" + EICAR_SIGNATURE
-    res = api_client.post(
-        "/api/v1/storage/objects/",
-        {"bodyBase64": base64.b64encode(eicar_bytes).decode()},
-        format="json",
-    )
+    with patch("apps.core.views.ObjectStorage.put_private") as put_private:
+        res = api_client.post(
+            "/api/v1/storage/objects/",
+            {"bodyBase64": base64.b64encode(eicar_bytes).decode()},
+            format="json",
+        )
     assert res.status_code == 400
     assert res.data["code"] == "validation_error"
     assert "Malware detected" in str(res.data)
+    put_private.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_upload_records_clamav_result_truthfully(api_client, django_user_model):
+    user = make_user("archivist_scan", ROLE_DIGITAL_ARCHIVIST)
+    api_client.force_authenticate(user)
+    body = b"%PDF-1.4 clean content"
+    stored = StoredObject(
+        reference="s3://ilmdas-files/archive/clean.pdf",
+        checksum_sha256=hashlib.sha256(body).hexdigest(),
+        object_key="archive/clean.pdf",
+    )
+    with (
+        patch(
+            "apps.core.views.scan_object",
+            return_value={"status": "clean", "detail": "ClamAV scan clean"},
+        ),
+        patch("apps.core.views.ObjectStorage.put_private", return_value=stored),
+    ):
+        res = api_client.post(
+            "/api/v1/storage/objects/",
+            {"bodyBase64": base64.b64encode(body).decode()},
+            format="json",
+        )
+    assert res.status_code == 201, res.data
+    assert res.data["scanStatus"] == "clean"
+
+    with (
+        patch(
+            "apps.core.views.scan_object",
+            return_value={"status": "infected", "detail": "ClamAV detected Test-Signature"},
+        ),
+        patch("apps.core.views.ObjectStorage.put_private") as put_private,
+    ):
+        refused = api_client.post(
+            "/api/v1/storage/objects/",
+            {"bodyBase64": base64.b64encode(body).decode()},
+            format="json",
+        )
+    assert refused.status_code == 400
+    assert "Test-Signature" in str(refused.data)
+    put_private.assert_not_called()
 
 
 @pytest.mark.django_db
@@ -1053,3 +1132,15 @@ def test_ci_workflow_has_security_gates_and_pinned_shas():
         assert len(ref) == 40 and all(
             c in "0123456789abcdef" for c in ref.lower()
         ), f"Action {action} is not pinned to commit SHA: {ref}"
+
+
+def test_staging_cross_origin_cookie_and_cors_configuration(settings):
+    from config.settings import production
+
+    assert production.SESSION_COOKIE_SAMESITE == "None"
+    assert production.CSRF_COOKIE_SAMESITE == "None"
+    assert production.SESSION_COOKIE_SECURE is True
+    assert production.CSRF_COOKIE_SECURE is True
+    assert settings.CORS_ALLOW_CREDENTIALS is True
+    assert settings.CORS_ALLOWED_ORIGINS
+    assert settings.CSRF_TRUSTED_ORIGINS == settings.CORS_ALLOWED_ORIGINS

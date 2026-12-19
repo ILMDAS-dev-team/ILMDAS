@@ -133,6 +133,17 @@ def test_cover_must_be_an_image_of_at_most_2_mb(staff_client):
 
 
 @pytest.mark.django_db
+def test_cover_upload_rejects_malware_before_storage(staff_client):
+    from apps.core.scanner import EICAR_SIGNATURE
+
+    book = _resource()
+    response = _upload(staff_client, book, "cover", PNG + EICAR_SIGNATURE, "cover.png")
+    assert response.status_code == 400
+    assert "Malware detected" in str(response.data)
+    assert FakeStorage.bodies == {}
+
+
+@pytest.mark.django_db
 def test_only_catalogue_staff_upload_a_cover(api_client):
     book = _resource()
     api_client.force_authenticate(make_user("someone"))

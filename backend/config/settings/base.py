@@ -83,6 +83,12 @@ S3_ACCESS_KEY_ID = os.environ.get("S3_ACCESS_KEY_ID", "")
 S3_SECRET_ACCESS_KEY = os.environ.get("S3_SECRET_ACCESS_KEY", "")
 S3_BUCKET_NAME = os.environ.get("S3_BUCKET_NAME", "")
 S3_REGION = os.environ.get("S3_REGION", "us-east-1")
+# Antivirus scanning (SEC-09). Uploads are sent to a ClamAV clamd daemon via its
+# INSTREAM protocol. Leave both host and socket blank to stay fail-closed pending.
+AV_SCANNER_HOST = os.environ.get("AV_SCANNER_HOST", "").strip()
+AV_SCANNER_PORT = int(os.environ.get("AV_SCANNER_PORT") or "3310")
+AV_SCANNER_SOCKET = os.environ.get("AV_SCANNER_SOCKET", "").strip()
+AV_SCANNER_TIMEOUT = float(os.environ.get("AV_SCANNER_TIMEOUT") or "60")
 IIIF_ENDPOINT = os.environ.get("IIIF_ENDPOINT", "")
 IIIF_FIXTURE_IDENTIFIER = os.environ.get("IIIF_FIXTURE_IDENTIFIER", "fixture-image")
 
@@ -236,6 +242,14 @@ ANYMAIL = {
     "BREVO_API_KEY": BREVO_API_KEY,
 }
 
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    value = os.environ.get(name)
+    if value is None or value.strip() == "":
+        return default
+    return value.strip().lower() in ("true", "1", "yes", "on")
+
+
 CORS_ALLOWED_ORIGINS = [
     origin.strip()
     for origin in os.environ.get(
@@ -247,6 +261,7 @@ CORS_ALLOWED_ORIGINS = [
 # CSRF token, so credentialed CORS requests must be allowed for these origins.
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = (*default_cors_headers, "x-correlation-id")
+CORS_EXPOSE_HEADERS = ["Content-Disposition", "X-Correlation-ID"]
 # Django checks the Origin header of unsafe requests against this list.
 CSRF_TRUSTED_ORIGINS = list(CORS_ALLOWED_ORIGINS)
 
@@ -323,3 +338,15 @@ LOGGING = {
         },
     },
 }
+
+# Cross-origin session cookies (staging frontend and API on different hosts).
+# Browsers only send a cookie across sites when it is SameSite=None and Secure.
+# Local development keeps Lax over HTTP; staging/production can set
+# SESSION_COOKIE_SAMESITE=None (production forces Secure=True).
+SESSION_COOKIE_SAMESITE = os.environ.get("SESSION_COOKIE_SAMESITE", "Lax")
+CSRF_COOKIE_SAMESITE = os.environ.get("CSRF_COOKIE_SAMESITE", SESSION_COOKIE_SAMESITE)
+SESSION_COOKIE_SECURE = _env_bool("SESSION_COOKIE_SECURE")
+CSRF_COOKIE_SECURE = _env_bool("CSRF_COOKIE_SECURE", SESSION_COOKIE_SECURE)
+SESSION_COOKIE_DOMAIN = os.environ.get("SESSION_COOKIE_DOMAIN") or None
+CSRF_COOKIE_DOMAIN = os.environ.get("CSRF_COOKIE_DOMAIN") or SESSION_COOKIE_DOMAIN
+SESSION_COOKIE_HTTPONLY = True

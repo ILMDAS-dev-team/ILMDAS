@@ -13,6 +13,9 @@ services:
   minio:
     image: pgsty/silo:RELEASE.2026-09-16T00-00-00Z
 
+  clamav:
+    image: clamav/clamav:1.5.5-debian13-slim
+
   backend:
     build:
       context: ../backend

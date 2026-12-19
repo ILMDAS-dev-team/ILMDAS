@@ -125,3 +125,25 @@ test("filters are links, and the subject and sort menus change the URL", async (
   )
   await screen.findByText(/item/, { selector: ".catalogue-results-count" })
 })
+
+test("offers physical, digital, type and category filters from configured options", async () => {
+  renderBrowser({ format: "all" })
+
+  const availability = screen.getByRole("group", { name: "Format" })
+  expect(within(availability).getByRole("link", { name: "Physical" })).toHaveAttribute(
+    "href",
+    "/catalogue?physical=1"
+  )
+  expect(within(availability).getByRole("link", { name: "Digital" })).toHaveAttribute(
+    "href",
+    "/catalogue?digital=1"
+  )
+  fireEvent.change(screen.getByRole("combobox", { name: "Type" }), {
+    target: { value: "report" },
+  })
+  fireEvent.change(screen.getByRole("combobox", { name: "Category" }), {
+    target: { value: "science" },
+  })
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }))
+  expect(push).toHaveBeenCalledWith("/catalogue?type=report&category=science")
+})

@@ -40,5 +40,10 @@ SECURE_HSTS_PRELOAD = False  # enable only after review
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
+# Staging/production serve the Next.js frontend from a different site than the API;
+# browsers only attach the session cookie to cross-site credentialed requests when
+# SameSite=None and Secure. Override to "Lax" only for a same-site deployment.
+SESSION_COOKIE_SAMESITE = os.environ.get("SESSION_COOKIE_SAMESITE", "None")
+CSRF_COOKIE_SAMESITE = os.environ.get("CSRF_COOKIE_SAMESITE", SESSION_COOKIE_SAMESITE)
 SESSION_COOKIE_AGE = 60 * 60 * 8
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True

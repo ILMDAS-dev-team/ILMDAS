@@ -70,6 +70,12 @@ def _payload(**overrides):
         "ownership": Resource.Ownership.LIBRARY,
         "category": Resource.Category.SOCIAL_SCIENCES,
         "access_level": Resource.AccessLevel.PUBLIC,
+        "publisher": "IQQO Press",
+        "publication_year": 2024,
+        "acquisition_model": Resource.AcquisitionModel.PURCHASED,
+        "access_scope": Resource.AccessScope.PUBLIC,
+        "vendor_url": "https://example.org/ebook.epub",
+        "file_format": Resource.FileFormat.EPUB,
     }
     data.update(overrides)
     return data
@@ -107,7 +113,10 @@ def test_publishing_an_approved_record_adds_it_to_the_index(api_client, libraria
     document = fake_index.documents[str(stored.pk)]
     assert document["identifier"] == stored.identifier
     assert document["title"] == "Indexed catalogue record"
-    assert document["status"] == Resource.ResourceStatus.PUBLISHED
+    assert "status" not in document
+    assert "created_by" not in document
+    assert "updated_by" not in document
+    assert "ownership" not in document
     assert stored.index_status == Resource.IndexStatus.INDEXED
     assert stored.indexed_at is not None
     assert stored.created_by == librarian

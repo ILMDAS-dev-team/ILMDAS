@@ -24,6 +24,12 @@ DATABASES = {
 S3_ENDPOINT_URL = os.environ.get("TEST_S3_ENDPOINT_URL", "")
 S3_BUCKET_NAME = os.environ.get("TEST_S3_BUCKET_NAME", "")
 ELASTICSEARCH_URL = os.environ.get("TEST_ELASTICSEARCH_URL", "")
+# Tests exercise the ClamAV protocol with local fake clamd servers by overriding
+# these settings. Never inherit a live compose scanner during the test suite.
+AV_SCANNER_HOST = ""
+AV_SCANNER_PORT = 3310
+AV_SCANNER_SOCKET = ""
+AV_SCANNER_TIMEOUT = 2.0
 # Do not inherit live dev email/debug settings from the container environment.
 NOTIFICATION_EMAIL_PROVIDER = ""
 NOTIFICATION_EMAIL_BACKGROUND = False

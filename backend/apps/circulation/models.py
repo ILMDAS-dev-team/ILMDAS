@@ -12,6 +12,7 @@ import uuid
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils import timezone
@@ -38,6 +39,10 @@ class PhysicalItem(models.Model):
         max_length=16, choices=Status.choices, default=Status.AVAILABLE, db_index=True
     )
     loanable = models.BooleanField(default=True)
+    circulation_eligible = models.BooleanField(
+        default=True,
+        help_text="Whether this copy may be lent under the circulation policy.",
+    )
 
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
@@ -52,6 +57,14 @@ class PhysicalItem(models.Model):
     def save(self, *args, **kwargs):
         if not self.barcode:
             self.barcode = f"PI-{uuid.uuid4().hex[:12].upper()}"
+        if self.resource_id:
+            from apps.catalogue.taxonomy import type_flags
+
+            is_physical, _is_digital = type_flags(self.resource)
+            if not is_physical:
+                raise ValidationError(
+                    {"resource": "This resource type does not allow physical items."}
+                )
         super().save(*args, **kwargs)
 
     def __str__(self) -> str:
@@ -63,7 +76,7 @@ class PhysicalItem(models.Model):
 
     @property
     def is_available(self) -> bool:
-        return self.status == self.Status.AVAILABLE and self.loanable
+        return self.status == self.Status.AVAILABLE and self.loanable and self.circulation_eligible
 
 
 class BorrowingRequest(models.Model):

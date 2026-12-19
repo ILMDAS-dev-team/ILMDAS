@@ -159,13 +159,16 @@ def test_system_administrator_can_upload_object(api_client):
         checksum_sha256=hashlib.sha256(b"test").hexdigest(),
         object_key="x",
     )
-    with patch("apps.core.views.ObjectStorage.put_private", return_value=stored):
+    with patch("apps.core.views.ObjectStorage.put_private", return_value=stored) as mock_put:
         response = api_client.post(
             "/api/v1/storage/objects/",
-            {"objectKey": "x", "bodyBase64": "dGVzdA=="},
+            {"bodyBase64": "dGVzdA=="},
             format="json",
         )
     assert response.status_code == 201
+    assert response.data["objectKey"] == "x"
+    called_key = mock_put.call_args.args[0]
+    assert called_key.startswith("archive/")
 
 
 # ---- Authorization: catalogue index (CatalogueIndexView) ----
