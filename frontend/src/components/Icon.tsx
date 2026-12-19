@@ -18,6 +18,15 @@ const paths: Record<string, string> = {
   close: "M5 5l14 14M19 5 5 19",
   arrow: "M5 12h14m-6-6 6 6-6 6",
   up: "M12 19V5m-6 6 6-6 6 6",
+  upload: "M12 16V4m0 0-4 4m4-4 4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2",
+  image:
+    "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm0 11 4.5-4.5 3.5 3.5 2.5-2.5L20 17M8.5 9.5h.01",
+  file: "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6",
+  trash: "M4 7h16M10 11v6m4-6v6M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13M9 7V4h6v3",
+  refresh: "M4 12a8 8 0 0 1 14.3-4.9M20 4v4h-4M20 12a8 8 0 0 1-14.3 4.9M4 20v-4h4",
+  spinner: "M12 3a9 9 0 1 0 9 9",
+  sliders: "M4 6h16M4 12h16M4 18h16M9 4v4m6 2v4m-4 2v4",
+  tag: "M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82ZM7 7h.01",
   facebook: "M14 8h3V5h-3a4 4 0 0 0-4 4v3H8v3h2.5V21H14v-7h3l.8-3H14V9a1 1 0 0 1 1-1Z",
   youtube: "M3 8a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8Zm6 0 7 4-7 4V8Z",
   instagram:

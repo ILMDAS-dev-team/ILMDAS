@@ -9,9 +9,9 @@ this setup. Deployment to the OSTA data center is not part of this setup.
 
 **How local runtime is split (same idea as OUPDMS):**
 
-1. **Backend stack runs in Docker.** Django, PostgreSQL, Elasticsearch, and MinIO
-   start with `docker compose -f docker-compose.dev.yml up -d --build`. You do not
-   need a host Python install for day-to-day API work.
+1. **Backend stack runs in Docker.** Django, PostgreSQL, Elasticsearch, MinIO and
+   ClamAV start with `docker compose -f docker-compose.dev.yml up -d --build`. You do
+   not need a host Python install for day-to-day API work.
 2. **Frontend runs natively.** Next.js uses `npm run dev` for fast hot reload.
 
 ILMDAS does **not** run Celery, Redis, Nginx, or PostGIS locally. Those are either
@@ -49,9 +49,10 @@ docker compose -f docker-compose.dev.yml ps
 
 Or: `make up`.
 
-Wait until `backend`, `postgres`, `elasticsearch`, and `minio` are running.
+Wait until `backend`, `postgres`, `elasticsearch`, `minio`, and `clamav` are running.
 `minio-init` creates the private bucket `ilmdas-files` and then exits.
-Elasticsearch can take a minute the first time.
+Elasticsearch can take a minute the first time; ClamAV can take longer on first
+download of its signature database.
 
 Confirm search from the host:
 
@@ -67,9 +68,29 @@ PostgreSQL, and it does not return a public URL. Optional: open the object-stora
 console at http://localhost:9011 (user `ilmdas` / password `ilmdas-local-only`) to
 inspect the bucket. Leave anonymous access off.
 
-Compose already injects backend environment (Postgres/ES/MinIO service hostnames).
-You do **not** need `backend/.env` for the Docker path. `backend/.env.example`
+Compose already injects backend environment (Postgres/ES/MinIO/ClamAV service
+hostnames). You do **not** need `backend/.env` for the Docker path. `backend/.env.example`
 remains names-only for documentation and optional host runs.
+
+### Uploads and ClamAV
+
+- The backend scans every upload (digital objects, storage uploads, cover images and
+  membership documents) with ClamAV over `clamd`'s INSTREAM protocol. Development
+  Compose sets `AV_SCANNER_HOST=clamav`, `AV_SCANNER_PORT=3310`, and
+  `AV_SCANNER_TIMEOUT=120`; a host socket can instead be configured with
+  `AV_SCANNER_SOCKET`. All four names are listed in `backend/.env.example`.
+- An infected file is refused before it reaches object storage. For a digital object,
+  a clean scan stores `scan_status=clean` and unlocks publishing. If ClamAV is not
+  configured, still starting, unreachable, times out, or returns an unexpected reply,
+  the object stays `pending` / "Not yet scanned" and publishing answers `400` with
+  code `scan_not_clean` (never claiming protection).
+- `clamav` has a health check in Compose. Wait for it to become healthy after first
+  start. A file uploaded while the scanner was down can be rescanned by an archivist
+  with `POST /api/v1/archive/objects/<id>/rescan/` once `clamav` is available.
+- The EICAR test file is rejected locally as an extra check; it is not a substitute
+  for real signatures. Production deployments must configure a reachable `clamd`
+  with up-to-date signatures and a stream limit at least as large as the largest
+  allowed upload.
 
 ## Migrate and check the API
 

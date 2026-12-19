@@ -23,5 +23,10 @@ export default defineConfig({
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
+    // The smoke tests do not require a running backend: use the sample catalogue
+    // adapter unless the caller explicitly points at an API-backed dev server.
+    env: {
+      NEXT_PUBLIC_CATALOGUE_SOURCE: process.env.NEXT_PUBLIC_CATALOGUE_SOURCE ?? "sample",
+    },
   },
 })

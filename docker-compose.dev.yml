@@ -44,6 +44,12 @@ x-backend-env: &backend-env
   S3_SECRET_ACCESS_KEY: ilmdas-local-only # pragma: allowlist secret
   S3_BUCKET_NAME: ilmdas-files
   S3_REGION: us-east-1
+  # ClamAV clamd service in this stack. If it is unreachable, uploads stay pending
+  # and cannot be published until rescanned clean.
+  AV_SCANNER_HOST: ${AV_SCANNER_HOST:-clamav}
+  AV_SCANNER_PORT: ${AV_SCANNER_PORT:-3310}
+  AV_SCANNER_SOCKET: ${AV_SCANNER_SOCKET:-}
+  AV_SCANNER_TIMEOUT: ${AV_SCANNER_TIMEOUT:-120}
   IIIF_ENDPOINT: ""
   IIIF_FIXTURE_IDENTIFIER: fixture-image
 
@@ -72,6 +78,32 @@ services:
         condition: service_completed_successfully
       mailpit:
         condition: service_started
+      clamav:
+        condition: service_started
+
+  # ClamAV antivirus engine (clamd) for SEC-09 upload scanning. The image bundles an
+  # initial signature database and refreshes it in the background. Stream and file
+  # limits cover the largest archive upload (1 GB video). If the daemon is still
+  # starting or unreachable, the backend records uploads as pending and blocks
+  # publishing until a rescan returns clean.
+  clamav:
+    image: clamav/clamav:1.5.5-debian13-slim
+    restart: unless-stopped
+    environment:
+      CLAMD_CONF_StreamMaxLength: 1100M
+      CLAMD_CONF_MaxFileSize: 1024M
+      CLAMD_CONF_MaxScanSize: 1024M
+      CLAMD_CONF_MaxRecursion: 10
+    ports:
+      - "127.0.0.1:3310:3310"
+    volumes:
+      - ilmdas_clamav:/var/lib/clamav
+    healthcheck:
+      test: ["CMD-SHELL", "clamdcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 180s
 
   # Local mail catcher: captures reset and test messages without sending them.
   # Read them at http://localhost:8025. SMTP listens on mailpit:1025 inside the stack.
@@ -151,3 +183,4 @@ volumes:
   ilmdas_postgres:
   ilmdas_elasticsearch:
   ilmdas_minio:
+  ilmdas_clamav:

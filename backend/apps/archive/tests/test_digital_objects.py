@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -32,6 +33,7 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 OBJECTS = "/api/v1/archive/objects/"
 ITEMS = "/api/v1/catalogue/items/"
+RESOURCES = "/api/v1/catalogue/resources/"
 
 _counter = iter(range(1, 100_000))
 
@@ -183,6 +185,102 @@ def test_a_checksum_mismatch_is_kept_as_failed_and_can_be_retried(archivist_clie
 
 
 @pytest.mark.django_db
+def test_clamav_clean_upload_records_clean_and_allows_publishing(archivist_client, api_client):
+    book = _resource(
+        resource_type=Resource.ResourceType.EBOOK, status=Resource.ResourceStatus.DRAFT
+    )
+    obj = _register(archivist_client, book, kind="pdf").data
+    clean = {"status": "clean", "detail": "ClamAV scan clean"}
+    with patch("apps.archive.services.scan_object", return_value=clean):
+        uploaded = _upload(archivist_client, obj["id"], PDF, "book.pdf")
+    assert uploaded.status_code == 200, uploaded.data
+    assert uploaded.data["scan_status"] == "clean"
+    assert uploaded.data["scan_label"] == "Scan clean"
+    assert uploaded.data["scan_detail"] == "ClamAV scan clean"
+
+    # Scan fields are server-owned and cannot be forged by a client.
+    forged = archivist_client.patch(
+        f"{OBJECTS}{obj['id']}/",
+        {"scan_status": "infected", "scan_detail": "forged"},
+        format="json",
+    )
+    assert forged.status_code == 200
+    assert forged.data["scan_status"] == "clean"
+    assert forged.data["scan_detail"] == "ClamAV scan clean"
+
+    api_client.force_authenticate(make_user("lib_publish", ROLE_LIBRARIAN))
+    published = api_client.post(f"{RESOURCES}{book.pk}/publish/")
+    assert published.status_code == 200, published.data
+    assert published.data["status"] == Resource.ResourceStatus.PUBLISHED
+
+
+@pytest.mark.django_db
+def test_infected_upload_is_refused_without_reaching_storage(archivist_client):
+    obj = _register(archivist_client, _resource(), kind="video").data
+    infected = {"status": "infected", "detail": "ClamAV detected Test-Signature"}
+    with patch("apps.archive.services.scan_object", return_value=infected):
+        response = _upload(archivist_client, obj["id"], MP4, "clip.mp4")
+    assert response.status_code == 400
+    assert response.data["code"] == "validation_error"
+    assert "Test-Signature" in str(response.data)
+    assert FakeStorage.bodies == {}
+    stored = DigitalObject.objects.get(pk=obj["id"])
+    assert stored.status == DigitalObject.Status.FAILED
+    assert stored.failure_reason == "Malware detected: ClamAV detected Test-Signature"
+
+
+@pytest.mark.django_db
+def test_replacing_a_clean_file_with_a_pending_scan_blocks_publishing(archivist_client, api_client):
+    book = _resource(
+        resource_type=Resource.ResourceType.EBOOK, status=Resource.ResourceStatus.DRAFT
+    )
+    obj = _register(archivist_client, book, kind="pdf").data
+    with patch(
+        "apps.archive.services.scan_object",
+        return_value={"status": "clean", "detail": "ClamAV scan clean"},
+    ):
+        assert _upload(archivist_client, obj["id"], PDF, "book.pdf").status_code == 200
+
+    pending = {"status": "pending", "detail": "Not yet scanned: antivirus engine unavailable."}
+    with patch("apps.archive.services.scan_object", return_value=pending):
+        replaced = _upload(archivist_client, obj["id"], PDF + b"%changed", "book.pdf")
+    assert replaced.status_code == 200
+    assert replaced.data["scan_status"] == "pending"
+
+    api_client.force_authenticate(make_user("lib_pending", ROLE_LIBRARIAN))
+    refused = api_client.post(f"{RESOURCES}{book.pk}/publish/")
+    assert refused.status_code == 400
+    assert refused.data["code"] == "scan_not_clean"
+
+
+@pytest.mark.django_db
+def test_rescan_endpoint_reports_clean_and_infected_results(archivist_client, api_client):
+    obj = _register(archivist_client, _resource(), kind="video").data
+    assert _upload(archivist_client, obj["id"], MP4, "clip.mp4").status_code == 200
+
+    with patch(
+        "apps.archive.services.scan_object",
+        return_value={"status": "clean", "detail": "ClamAV scan clean"},
+    ):
+        clean = archivist_client.post(f"{OBJECTS}{obj['id']}/rescan/")
+    assert clean.status_code == 200, clean.data
+    assert clean.data["scan_status"] == "clean"
+    assert clean.data["scan_label"] == "Scan clean"
+
+    with patch(
+        "apps.archive.services.scan_object",
+        return_value={"status": "infected", "detail": "ClamAV detected Test-Signature"},
+    ):
+        infected = archivist_client.post(f"{OBJECTS}{obj['id']}/rescan/")
+    assert infected.status_code == 200, infected.data
+    assert infected.data["scan_status"] == "infected"
+    assert infected.data["scan_label"] == "Malware detected"
+
+    api_client.force_authenticate(make_user("lib_rescan", ROLE_LIBRARIAN))
+    assert api_client.post(f"{OBJECTS}{obj['id']}/rescan/").status_code == 403
+
+
+@pytest.mark.django_db
 def test_storage_down_marks_the_upload_failed_with_a_reason(archivist_client):
     obj = _register(archivist_client, _resource(), kind="video").data
     FakeStorage.fail = True
@@ -259,6 +357,7 @@ def test_the_detail_lists_only_complete_access_copies(api_client):
         "size",
         "duration_seconds",
         "pages",
+        "reflowable",
         "rights_statement",
         "attribution",
         "source_url",

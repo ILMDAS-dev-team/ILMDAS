@@ -46,6 +46,12 @@ export type DigitalObject = {
   watermark_required: boolean
   ocr_status: OcrStatus
   ocr_status_label: string
+  /** Scan result; publishing requires clean. */
+  scan_status?: "pending" | "clean" | "infected" | "skipped"
+  scan_label?: string
+  /** EPUB layout flag; null when the file is fixed-layout or not yet known. */
+  reflowable?: boolean | null
+  fulltext_index_status?: "none" | "pending" | "indexed"
   /** Typed or corrected text. Readers only see it once approved (ILMDAS-60). */
   transcript: string
   ocr_reviewed_at: string | null

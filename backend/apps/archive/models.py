@@ -12,6 +12,7 @@ published record. Masters stay with staff (SRS FR-ARC-008).
 from __future__ import annotations
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 
 from apps.catalogue.models import Resource
@@ -39,9 +40,23 @@ class DigitalObject(models.Model):
         PENDING = "pending", "Pending review"
         APPROVED = "approved", "Approved for search"
 
+    class ScanStatus(models.TextChoices):
+        PENDING = "pending", "Not yet scanned"
+        CLEAN = "clean", "Scan clean"
+        INFECTED = "infected", "Malware detected"
+        SKIPPED = "skipped", "Scan skipped"
+
     identifier = models.CharField(max_length=40, unique=True, editable=False)
     resource = models.ForeignKey(Resource, on_delete=models.PROTECT, related_name="digital_objects")
+    reference = models.ForeignKey(
+        "core.ObjectReference",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="digital_objects",
+    )
     kind = models.CharField(max_length=16, choices=Kind.choices)
+    format = models.CharField(max_length=32, blank=True)
     role = models.CharField(max_length=16, choices=Role.choices, default=Role.ACCESS)
     label = models.CharField(
         max_length=120,
@@ -62,10 +77,17 @@ class DigitalObject(models.Model):
         max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True
     )
     failure_reason = models.CharField(max_length=255, blank=True)
+    scan_status = models.CharField(
+        max_length=16, choices=ScanStatus.choices, default=ScanStatus.PENDING, db_index=True
+    )
+    scan_detail = models.CharField(max_length=255, blank=True)
 
     # Technical metadata (SRS FR-CAT-007), filled in when it can be read from the file.
     duration_seconds = models.PositiveIntegerField(null=True, blank=True)
     pages = models.PositiveIntegerField(null=True, blank=True)
+    # EPUBs are reflowable unless the package declares a fixed/pre-paginated layout;
+    # PDFs are fixed-layout documents, so this stays null for them.
+    reflowable = models.BooleanField(null=True, blank=True)
     width = models.PositiveIntegerField(null=True, blank=True)
     height = models.PositiveIntegerField(null=True, blank=True)
 
@@ -124,6 +146,32 @@ class DigitalObject(models.Model):
     @property
     def effective_access_level(self) -> str:
         return self.access_level or self.resource.access_level
+
+    @property
+    def scan_label(self) -> str:
+        return self.get_scan_status_display()
+
+    def save(self, *args, **kwargs) -> None:
+        """A digital object is only valid for a digital-capable resource type."""
+        if self.resource_id:
+            from apps.catalogue.taxonomy import type_flags
+
+            _is_physical, is_digital = type_flags(self.resource)
+            if not is_digital:
+                raise ValidationError(
+                    {"resource": "This resource type does not allow digital objects."}
+                )
+            configured_type = getattr(self.resource, "resource_type_ref", None)
+            if configured_type is not None and configured_type.allowed_formats:
+                allowed = set(configured_type.allowed_formats)
+                candidates = {self.kind, self.format}
+                if not (allowed & {value for value in candidates if value}):
+                    raise ValidationError(
+                        {"kind": "This format is not allowed for the resource type."}
+                    )
+        if not self.format and self.kind:
+            self.format = self.kind
+        super().save(*args, **kwargs)
 
 
 def deliverable(queryset: models.QuerySet[DigitalObject]) -> models.QuerySet[DigitalObject]:

@@ -21,7 +21,9 @@ class DigitalObjectSerializer(serializers.ModelSerializer):
     effective_access_level = serializers.CharField(read_only=True)
     is_deliverable = serializers.BooleanField(read_only=True)
     ocr_status_label = serializers.CharField(source="get_ocr_status_display", read_only=True)
+    scan_label = serializers.CharField(read_only=True)
     ocr_reviewed_by_name = serializers.SerializerMethodField()
+    fulltext_index_status = serializers.SerializerMethodField()
 
     class Meta:
         model = DigitalObject
@@ -33,12 +35,16 @@ class DigitalObjectSerializer(serializers.ModelSerializer):
             "resource_title",
             "kind",
             "kind_label",
+            "format",
             "role",
             "role_label",
             "label",
             "sequence",
             "status",
             "status_label",
+            "scan_status",
+            "scan_label",
+            "scan_detail",
             "failure_reason",
             "file_name",
             "mime",
@@ -47,6 +53,7 @@ class DigitalObjectSerializer(serializers.ModelSerializer):
             "uploaded_at",
             "duration_seconds",
             "pages",
+            "reflowable",
             "width",
             "height",
             "access_level",
@@ -54,6 +61,7 @@ class DigitalObjectSerializer(serializers.ModelSerializer):
             "watermark_required",
             "ocr_status",
             "ocr_status_label",
+            "fulltext_index_status",
             "transcript",
             "ocr_reviewed_at",
             "ocr_reviewed_by_name",
@@ -70,6 +78,9 @@ class DigitalObjectSerializer(serializers.ModelSerializer):
             "id",
             "identifier",
             "status",
+            "scan_status",
+            "scan_label",
+            "scan_detail",
             "failure_reason",
             "file_name",
             "mime",
@@ -78,9 +89,11 @@ class DigitalObjectSerializer(serializers.ModelSerializer):
             "uploaded_at",
             "duration_seconds",
             "pages",
+            "reflowable",
             "width",
             "height",
             "ocr_status",
+            "fulltext_index_status",
             "transcript",
             "ocr_reviewed_at",
             "fixity_checked_at",
@@ -94,6 +107,18 @@ class DigitalObjectSerializer(serializers.ModelSerializer):
         if reviewer is None:
             return ""
         return reviewer.get_full_name() or reviewer.get_username()
+
+    def get_fulltext_index_status(self, obj: DigitalObject) -> str:
+        if obj.ocr_status == DigitalObject.OcrStatus.PENDING:
+            return "pending"
+        if obj.ocr_status == DigitalObject.OcrStatus.APPROVED:
+            resource = obj.resource
+            if resource.status == Resource.ResourceStatus.PUBLISHED and (
+                resource.index_status == Resource.IndexStatus.INDEXED
+            ):
+                return "indexed"
+            return "pending"
+        return "none"
 
     def validate(self, attrs):
         # The record and the kind are fixed once registered: register a new object instead.
@@ -123,6 +148,7 @@ class PublicMediaSerializer(serializers.ModelSerializer):
             "size",
             "duration_seconds",
             "pages",
+            "reflowable",
             "watermark_required",
             "rights_statement",
             "attribution",

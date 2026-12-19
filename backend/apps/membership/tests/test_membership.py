@@ -323,6 +323,21 @@ def test_document_type_is_checked_from_the_file_content(api_client, guest, docum
 
 
 @pytest.mark.django_db
+def test_document_upload_rejects_malware_before_storage(api_client, guest, documented_plan):
+    from apps.core.scanner import EICAR_SIGNATURE
+
+    request_id = _request_as(api_client, guest, documented_plan.slug).data["id"]
+    response = api_client.post(
+        f"/api/v1/membership/requests/{request_id}/documents/",
+        {"file": SimpleUploadedFile("id-card.pdf", PDF_BYTES + EICAR_SIGNATURE)},
+        format="multipart",
+    )
+    assert response.status_code == 400
+    assert "Malware detected" in str(response.data)
+    assert FakeStorage.stored == []
+
+
+@pytest.mark.django_db
 def test_missing_file_is_a_validation_error(api_client, guest, documented_plan):
     request_id = _request_as(api_client, guest, documented_plan.slug).data["id"]
     response = api_client.post(

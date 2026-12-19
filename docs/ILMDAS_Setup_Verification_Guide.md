@@ -50,7 +50,7 @@ DC up -d --build
 DC ps
 ```
 
-Pass: `backend`, `postgres`, `elasticsearch`, and `minio` are Up;
+Pass: `backend`, `postgres`, `elasticsearch`, `minio`, and `clamav` are Up;
 `minio-init` has exited successfully. Fail: `DC logs <service>`.
 
 **A.2 Elasticsearch**

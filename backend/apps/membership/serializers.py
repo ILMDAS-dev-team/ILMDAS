@@ -45,14 +45,39 @@ PLAN_PUBLIC_FIELDS = [
 SUBJECT_LABELS = dict(Resource.Category.choices)
 
 
+def subject_labels() -> dict[str, str]:
+    from apps.catalogue.taxonomy import category_options
+
+    labels = dict(SUBJECT_LABELS)
+    try:
+        rows = category_options()
+    except RuntimeError:
+        return labels
+    for row in rows:
+        labels[row["value"]] = row["label"]
+    return labels
+
+
+def subject_choices() -> list[tuple[str, str]]:
+    return list(subject_labels().items())
+
+
 class SubjectsField(serializers.MultipleChoiceField):
     """Book subjects a plan opens (ILMDAS-547), kept as a sorted list."""
 
     def __init__(self, **kwargs):
+        # The legacy vocabulary is the static DRF choice list; configured custom
+        # codes are checked dynamically at request time (never at import time).
         super().__init__(choices=Resource.Category.choices, **kwargs)
 
     def to_internal_value(self, data):
-        return sorted(super().to_internal_value(data))
+        from apps.catalogue.taxonomy import known_category_codes
+
+        allowed = known_category_codes()
+        unknown = sorted(set(data) - allowed)
+        if unknown:
+            raise serializers.ValidationError(f"Unknown book subjects: {unknown}.")
+        return sorted(data)
 
     def to_representation(self, value):
         return sorted(value or [])
@@ -63,7 +88,8 @@ class PlanSubjectsMixin(serializers.Serializer):
     is_free = serializers.BooleanField(read_only=True)
 
     def get_covered_subject_labels(self, plan: MembershipPlan) -> list[str]:
-        return [SUBJECT_LABELS.get(code, code) for code in sorted(plan.covered_subjects or [])]
+        labels = subject_labels()
+        return [labels.get(code, code) for code in sorted(plan.covered_subjects or [])]
 
 
 # ---- Reference data: member categories and statuses (ILMDAS-33) ----

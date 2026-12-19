@@ -20,7 +20,6 @@ from django.db import models
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.catalogue.models import Resource
 from apps.core.redaction import validate_no_card_number
 
 
@@ -204,7 +203,9 @@ class MembershipPlan(models.Model):
             raise ValidationError(
                 {"covered_subjects": 'Enter a list of book subject codes, e.g. ["history"].'}
             )
-        unknown = sorted(set(subjects) - set(Resource.Category.values))
+        from apps.catalogue.taxonomy import known_category_codes
+
+        unknown = sorted(set(subjects) - known_category_codes())
         if unknown:
             raise ValidationError({"covered_subjects": f"Unknown book subjects: {unknown}."})
 

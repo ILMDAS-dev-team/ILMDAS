@@ -6,8 +6,10 @@
   (ILMDAS-56; ``CanUploadArchiveObject``).
 
 ``GET objects/?resource=<id>`` lists one record's objects.
-``POST objects/<id>/upload/`` stores the file (multipart ``file``, optional ``sha256``).
+``POST objects/<id>/upload/`` ClamAV-scans and stores the file (multipart ``file``,
+optional ``sha256``).
 ``GET objects/<id>/content/`` streams it to staff, masters and drafts included.
+``POST objects/<id>/rescan/`` rescans the stored file with the configured engine.
 ``POST objects/<id>/transcript/`` saves the text for review; ``approve/`` puts it in
 search (ILMDAS-60); ``fixity/`` checks the stored file against its checksum.
 
@@ -137,6 +139,17 @@ class DigitalObjectViewSet(viewsets.ModelViewSet):
             actor=request.user,
             request=request,
         )
+        return Response(self.get_serializer(obj).data)
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="rescan",
+        throttle_classes=[UploadRateThrottle],
+    )
+    def rescan(self, request, pk=None):
+        """Re-run the ClamAV scan on the stored file, e.g. after the engine recovers."""
+        obj = services.rescan_object(self.get_object(), actor=request.user, request=request)
         return Response(self.get_serializer(obj).data)
 
     @action(detail=True, methods=["get"], url_path="content")

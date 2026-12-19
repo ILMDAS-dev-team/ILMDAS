@@ -20,6 +20,7 @@ from django.db.models import Sum
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
+from apps.core.exceptions import DigitalOnlyLoanError
 from apps.membership.models import (
     Member,
     MembershipPlan,
@@ -120,41 +121,108 @@ def _raise(message: str, field: str = "member") -> NoReturn:
     raise ValidationError({field: [message]})
 
 
+def borrowing_eligibility(
+    member: Member | None,
+    subscription: MembershipSubscription | None,
+    *,
+    display_plan: MembershipPlan | None = None,
+) -> tuple[bool, str, MembershipPlan | None, int, Decimal]:
+    """FR-MEM-004: the single borrowing eligibility check.
+
+    Returns ``(allowed, reason, plan, active_loans, unpaid_fines)``. Requests,
+    approvals, holds and the member's own view all call this function.
+    """
+    plan = subscription.plan if subscription is not None else display_plan
+    if member is None:
+        return False, "Only members can borrow physical items.", plan, 0, ZERO
+    if not member.user.is_active:
+        return False, "This account is not active. Please contact the library.", plan, 0, ZERO
+    if not member.is_active_member:
+        return (
+            False,
+            "Your membership is suspended or inactive. Please contact the library.",
+            plan,
+            0,
+            ZERO,
+        )
+    active_count = Loan.objects.filter(
+        member=member, status__in=[Loan.Status.ACTIVE, Loan.Status.OVERDUE]
+    ).count()
+    owed = unpaid_fine_total(member)
+    if subscription is None:
+        return False, "An active membership is required to borrow items.", plan, active_count, owed
+    if plan is None or plan.loan_limit <= 0:
+        return (
+            False,
+            "Your membership plan does not allow borrowing physical items.",
+            plan,
+            active_count,
+            owed,
+        )
+    if active_count >= plan.loan_limit:
+        return (
+            False,
+            f"Your plan allows {plan.loan_limit} item(s) at a time. "
+            "Return one before borrowing another.",
+            plan,
+            active_count,
+            owed,
+        )
+    if owed > ZERO:
+        return (
+            False,
+            "Please clear your unpaid fines before borrowing another item.",
+            plan,
+            active_count,
+            owed,
+        )
+    return True, "", plan, active_count, owed
+
+
 def _check_member_can_borrow(
     member: Member | None,
     subscription: MembershipSubscription | None,
     *,
     lock: bool = False,
 ) -> MembershipPlan:
-    if member is None:
-        _raise("Only members can borrow physical items.")
-    if not member.user.is_active:
-        _raise("This account is not active. Please contact the library.")
-    if not member.is_active_member:
-        _raise("Your membership is suspended or inactive. Please contact the library.")
-    if subscription is None:
-        _raise("An active membership is required to borrow items.")
-    plan = subscription.plan
-    if plan.loan_limit <= 0:
-        _raise("Your membership plan does not allow borrowing physical items.")
-    open_loans = Loan.objects.filter(
-        member=member, status__in=[Loan.Status.ACTIVE, Loan.Status.OVERDUE]
-    ).count()
-    if open_loans >= plan.loan_limit:
-        _raise(
-            f"Your plan allows {plan.loan_limit} item(s) at a time. "
-            "Return one before borrowing another."
-        )
-    if unpaid_fine_total(member) > ZERO:
-        _raise("Please clear your unpaid fines before borrowing another item.")
+    allowed, reason, plan, _active, _owed = borrowing_eligibility(member, subscription)
+    if not allowed or plan is None:
+        _raise(reason or "Borrowing is not allowed.")
     return plan
 
 
 def _check_item_available(item: PhysicalItem) -> None:
+    from apps.catalogue.taxonomy import type_flags
+
+    if not type_flags(item.resource)[0]:
+        raise DigitalOnlyLoanError()
+    if not item.circulation_eligible:
+        _raise("This copy is not eligible for circulation.", "physical_item")
     if item.status != PhysicalItem.Status.AVAILABLE:
         _raise("This copy is not available to borrow.", "physical_item")
     if not item.loanable:
         _raise("This copy cannot be borrowed.", "physical_item")
+
+
+def register_physical_item(resource, data: dict[str, Any], *, actor: Any) -> PhysicalItem:
+    """Add a physical copy only for a physical-capable configured resource type."""
+    from apps.catalogue.taxonomy import type_flags
+
+    if not type_flags(resource)[0]:
+        raise DigitalOnlyLoanError()
+    allowed = {
+        "call_number",
+        "location_room",
+        "location_shelf",
+        "status",
+        "loanable",
+        "circulation_eligible",
+    }
+    fields = {key: value for key, value in data.items() if key in allowed}
+    status = fields.get("status", PhysicalItem.Status.AVAILABLE)
+    if status not in PhysicalItem.Status.values:
+        _raise("Choose a valid copy status.", "status")
+    return PhysicalItem.objects.create(resource=resource, created_by=actor, **fields)
 
 
 def _check_no_pending_request(item: PhysicalItem, *, ignore_pk: int | None = None) -> None:
@@ -546,20 +614,10 @@ def member_circulation(user: Any) -> dict[str, Any]:
         .order_by("-created_at", "-id")
     )
 
-    active_count = open_loans.count()
+    allowed, reason, plan, active_count, owed = borrowing_eligibility(
+        member, subscription, display_plan=plan
+    )
     limit = plan.loan_limit if plan else 0
-    owed = unpaid_fine_total(member)
-    reason = ""
-    if not member.is_active_member:
-        reason = "Your membership is suspended or inactive."
-    elif subscription is None:
-        reason = "An active membership is required to borrow items."
-    elif limit <= 0:
-        reason = "Your membership plan does not allow borrowing physical items."
-    elif active_count >= limit:
-        reason = f"Your plan allows {limit} item(s) at a time."
-    elif owed > ZERO:
-        reason = "Please clear your unpaid fines before borrowing another item."
 
     return {
         "member": member,
@@ -572,7 +630,7 @@ def member_circulation(user: Any) -> dict[str, Any]:
         "unpaid_fines": fines.filter(payment_status=Fine.PaymentStatus.UNPAID),
         "fine_history": fines.exclude(payment_status=Fine.PaymentStatus.UNPAID),
         "eligibility": {
-            "can_borrow": reason == "",
+            "can_borrow": allowed,
             "reason": reason,
             "loan_limit": limit,
             "active_loans": active_count,

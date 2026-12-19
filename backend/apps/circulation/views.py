@@ -24,6 +24,7 @@ from .serializers import (
     FineSerializer,
     LoanSerializer,
     MemberCirculationSerializer,
+    PhysicalItemCreateSerializer,
     PhysicalItemSerializer,
     RejectRequestSerializer,
     ReturnConfirmSerializer,
@@ -73,13 +74,31 @@ class IdentifyPhysicalItemView(APIView):
 
 
 class PhysicalItemViewSet(
-    mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    viewsets.GenericViewSet,
 ):
-    """Staff list of physical copies, used by the QR management panel."""
+    """Staff list and register physical copies, used by the QR management panel."""
 
     serializer_class = PhysicalItemSerializer
     permission_classes = [IsAuthenticated, HasRole]
     required_roles = CIRCULATION_STAFF_ROLES
+
+    def get_serializer_class(self):
+        if self.action == "create":
+            return PhysicalItemCreateSerializer
+        return PhysicalItemSerializer
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        item = services.register_physical_item(
+            serializer.validated_data["resource"],
+            dict(serializer.validated_data),
+            actor=request.user,
+        )
+        return Response(PhysicalItemSerializer(item).data, status=status.HTTP_201_CREATED)
 
     def get_queryset(self):
         queryset = PhysicalItem.objects.select_related("resource").all()

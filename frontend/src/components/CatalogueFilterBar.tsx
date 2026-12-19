@@ -7,10 +7,13 @@ import {
   ACCESS_FILTERS,
   CATEGORIES,
   DEFAULT_FILTERS,
+  FALLBACK_TYPE_OPTIONS,
   ITEM_LANGUAGES,
   SORTS,
   catalogueHref,
+  configuredLabel,
   hasActiveFilters,
+  type CatalogueFacets,
   type CatalogueFilters,
 } from "@/lib/publicCatalogue"
 
@@ -19,6 +22,9 @@ function hiddenFields(filters: CatalogueFilters): Record<string, string> {
   return {
     format: filters.format === "all" ? "" : filters.format,
     q: filters.q,
+    type: filters.type,
+    physical: filters.physical,
+    digital: filters.digital,
     language: filters.language,
     access: filters.access,
   }
@@ -56,13 +62,47 @@ function ChipGroup({
   )
 }
 
-/** Access and language chips, subject and sort menus, and "Clear filters". */
-export function CatalogueFilterBar({ filters }: { filters: CatalogueFilters }) {
+/** Availability, access and language chips, and configured type, subject and sort menus. */
+export function CatalogueFilterBar({
+  filters,
+  facets = null,
+}: {
+  filters: CatalogueFilters
+  facets?: CatalogueFacets | null
+}) {
   const { t } = useLanguage()
   const router = useRouter()
+  const typeOptions =
+    facets?.resource_types?.filter((option) => option.active !== false) ?? FALLBACK_TYPE_OPTIONS
+  const categoryOptions =
+    facets?.category_options?.filter((option) => option.active !== false) ??
+    CATEGORIES.map((code) => ({
+      value: code,
+      label: configuredLabel(t, "catalogue.category", code, code),
+      code,
+      name: code,
+      active: true,
+      sort_order: 0,
+    }))
+  const availability = filters.physical ? "physical" : filters.digital ? "digital" : ""
 
   return (
     <section className="catalogue-filters" aria-label={t("catalogue.filtersLabel")}>
+      <ChipGroup
+        label={t("catalogue.filter.format")}
+        current={availability}
+        hrefFor={(value) =>
+          catalogueHref(filters, {
+            physical: value === "physical" ? "1" : "",
+            digital: value === "digital" ? "1" : "",
+          })
+        }
+        options={[
+          { value: "", label: t("catalogue.filter.anyFormat") },
+          { value: "physical", label: t("catalogue.filter.physical") },
+          { value: "digital", label: t("catalogue.filter.digital") },
+        ]}
+      />
       <ChipGroup
         label={t("catalogue.filter.access")}
         current={filters.access}
@@ -90,7 +130,7 @@ export function CatalogueFilterBar({ filters }: { filters: CatalogueFilters }) {
         clean URLs. The key resets the menus when the URL changes.
       */}
       <form
-        key={`${filters.category}|${filters.sort}`}
+        key={`${filters.type}|${filters.category}|${filters.sort}`}
         className="catalogue-selects"
         action="/catalogue"
         method="get"
@@ -99,6 +139,7 @@ export function CatalogueFilterBar({ filters }: { filters: CatalogueFilters }) {
           const data = new FormData(event.currentTarget)
           router.push(
             catalogueHref(filters, {
+              type: String(data.get("type") ?? ""),
               category: String(data.get("category") ?? "") as CatalogueFilters["category"],
               sort: String(data.get("sort") ?? "recent") as CatalogueFilters["sort"],
             })
@@ -109,12 +150,23 @@ export function CatalogueFilterBar({ filters }: { filters: CatalogueFilters }) {
           value ? <input key={name} type="hidden" name={name} value={value} /> : null
         )}
         <label className="catalogue-select">
+          <span>{t("catalogue.filter.type")}</span>
+          <select name="type" defaultValue={filters.type}>
+            <option value="">{t("catalogue.filter.anyType")}</option>
+            {typeOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {configuredLabel(t, "catalogue.type", option.value, option.label)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="catalogue-select">
           <span>{t("catalogue.filter.category")}</span>
           <select name="category" defaultValue={filters.category}>
             <option value="">{t("catalogue.filter.anyCategory")}</option>
-            {CATEGORIES.map((category) => (
-              <option key={category} value={category}>
-                {t(`catalogue.category.${category}`)}
+            {categoryOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {configuredLabel(t, "catalogue.category", option.value, option.label)}
               </option>
             ))}
           </select>

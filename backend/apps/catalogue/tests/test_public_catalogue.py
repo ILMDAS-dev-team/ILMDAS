@@ -239,7 +239,38 @@ def test_items_show_public_fields_only(api_client):
     }
     assert item["publication_year"] == "2019"
     detail = api_client.get(f"{ITEMS}{book.pk}/").data
-    assert set(detail) == {*item, "description", "media", "copies"}
+    assert set(detail) == {
+        *item,
+        "description",
+        "subtitle",
+        "publisher",
+        "place_of_publication",
+        "series_name",
+        "series_volume",
+        "tags",
+        "target_audience",
+        "reading_level",
+        "acquisition_model",
+        "access_scope",
+        "edition_statement",
+        "e_isbn",
+        "doi",
+        "oclc_number",
+        "lcsh_headings",
+        "mesh_headings",
+        "ddc_classification",
+        "lc_call_number",
+        "summary",
+        "table_of_contents",
+        "license_statement",
+        "creative_commons_uri",
+        "screen_reader_ready",
+        "has_alt_text",
+        "tagged_pdf",
+        "wcag_level",
+        "media",
+        "copies",
+    }
     for private in ("created_by", "updated_by", "index_status", "index_error", "status"):
         assert private not in detail
 

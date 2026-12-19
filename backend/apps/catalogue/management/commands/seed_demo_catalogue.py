@@ -48,6 +48,7 @@ from apps.archive import services as archive
 from apps.archive.models import DigitalObject
 from apps.catalogue import services as catalogue
 from apps.catalogue.models import Resource
+from apps.catalogue.taxonomy import seed_reference_data
 from apps.circulation.models import PhysicalItem
 from apps.core.exceptions import ServiceUnavailable
 from apps.core.storage import ObjectStorageError
@@ -260,6 +261,9 @@ class Command(BaseCommand):
             raise CommandError("Demo data is for development only: DEBUG must be on.")
         if options["media"] and options["no_files"]:
             raise CommandError("--media needs object storage: leave out --no-files.")
+
+        # Make the configurable catalogue vocabulary available to demo records.
+        seed_reference_data(stdout=self.stdout)
 
         stale_keys: list[str] = []
         with transaction.atomic():
